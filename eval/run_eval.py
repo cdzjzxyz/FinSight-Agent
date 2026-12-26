@@ -13,6 +13,8 @@ Usage:
 
 from __future__ import annotations
 
+import argparse
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import json
 import re
 import statistics
@@ -90,7 +92,7 @@ def _classify_bad_case(item: dict[str, Any], round_key: str, fact_ok: bool, cit_
     return f"dual_engine_miss:missing={','.join(missing)}"
 
 
-def run_benchmark() -> dict[str, Any]:
+def run_benchmark(workers: int = 1) -> dict[str, Any]:
     dataset = json.loads(DATASET_PATH.read_text(encoding="utf-8"))
     orch = FinSightAgentOrchestrator()
     orch.retriever.ensure_ready()
@@ -100,6 +102,7 @@ def run_benchmark() -> dict[str, Any]:
 
     for round_key, mode, label in ROUNDS:
         t_round = time.perf_counter()
+        print(f"\n>>> Starting {label} ({len(dataset)} questions, workers={workers})...", flush=True)
         passed = 0
         fact_passed = 0
         cit_passed = 0
@@ -108,7 +111,7 @@ def run_benchmark() -> dict[str, Any]:
         cat_stats: dict[str, dict[str, int]] = defaultdict(lambda: {"total": 0, "pass": 0, "fact_pass": 0})
         bad_cases: list[dict[str, Any]] = []
 
-        for item in dataset:
+        def _eval_one(item: dict[str, Any]) -> tuple[dict[str, Any], Any]:
             req = ChatRequest(
                 query=item["query"],
                 session_id=f"eval-{round_key}-{item['id']}",
@@ -116,7 +119,28 @@ def run_benchmark() -> dict[str, Any]:
                 mode=mode,  # type: ignore[arg-type]
                 use_cache=False,
             )
-            resp = orch.run(req)
+            return item, orch.run(req)
+
+        results_ordered: list[tuple[dict[str, Any], Any]] = []
+        if workers > 1:
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                fut_map = {pool.submit(_eval_one, item): idx for idx, item in enumerate(dataset)}
+                buf: dict[int, tuple[dict[str, Any], Any]] = {}
+                done_cnt = 0
+                for fut in as_completed(fut_map):
+                    idx = fut_map[fut]
+                    buf[idx] = fut.result()
+                    done_cnt += 1
+                    if done_cnt % 15 == 0 or done_cnt == len(dataset):
+                        print(f"    [{round_key}] {done_cnt}/{len(dataset)} done ({time.perf_counter() - t_round:.1f}s)", flush=True)
+                results_ordered = [buf[i] for i in range(len(dataset))]
+        else:
+            for done_cnt, item in enumerate(dataset, 1):
+                results_ordered.append(_eval_one(item))
+                if done_cnt % 15 == 0 or done_cnt == len(dataset):
+                    print(f"    [{round_key}] {done_cnt}/{len(dataset)} done ({time.perf_counter() - t_round:.1f}s)", flush=True)
+
+        for item, resp in results_ordered:
             latencies.append(resp.total_latency_ms)
             ttfts.append(resp.ttft_ms)
 
@@ -205,7 +229,10 @@ def run_benchmark() -> dict[str, Any]:
 
 
 def main() -> None:
-    report = run_benchmark()
+    parser = argparse.ArgumentParser(description="FinSight-Agent 60-Question 3-Round Benchmark")
+    parser.add_argument("--workers", type=int, default=6, help="Concurrent evaluation workers (default: 6)")
+    args = parser.parse_args()
+    report = run_benchmark(workers=max(1, args.workers))
     print("\n================ FinSight-Agent 60-Question 3-Round Benchmark ================")
     print(f"Mode: {report['llm_mode']} | Dataset: {report['dataset_size']} questions | PDFs: 12 real CNINFO reports\n")
     for row in report["summary"]:

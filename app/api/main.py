@@ -30,8 +30,10 @@ from pydantic import BaseModel, Field
 
 from app.agent.graph import FinSightAgentOrchestrator
 from app.config import BASE_DIR, get_settings
+from app.ingest.service import CompanyIngestManager
 from app.llm.client import LLMClient
 from app.schemas import ChatRequest, ChatResponse
+from app.sql.text_to_sql import register_dynamic_company
 
 app = FastAPI(
     title="FinSight-Agent API",
@@ -58,7 +60,28 @@ app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 def get_orchestrator() -> FinSightAgentOrchestrator:
     orch = FinSightAgentOrchestrator()
     orch.retriever.ensure_ready()
+    comp_res = orch.sql_engine.executor.execute_readonly(
+        "SELECT stock_code, company_name FROM companies LIMIT 200"
+    )
+    if comp_res.success:
+        for row in comp_res.rows:
+            register_dynamic_company(str(row.get("stock_code", "")), str(row.get("company_name", "")))
     return orch
+
+
+@lru_cache(maxsize=1)
+def get_ingest_manager() -> CompanyIngestManager:
+    def _rebuild_rag(_company: dict[str, str]) -> dict[str, Any]:
+        orch = get_orchestrator()
+        info = orch.retriever.build_indexes(force_rebuild=True)
+        return info
+
+    return CompanyIngestManager(on_indexed=_rebuild_rag)
+
+
+class CompanyIngestRequest(BaseModel):
+    stock_code: str = Field(..., min_length=6, max_length=6, description="6位A股代码，例如 601318")
+    years: list[int] = Field(default_factory=lambda: [2024, 2025])
 
 
 class MemoryUpsertRequest(BaseModel):
@@ -125,6 +148,32 @@ def list_companies() -> dict[str, Any]:
         "companies": comp_res.rows,
         "metrics": met_res.rows,
     }
+
+
+@app.post("/api/companies/ingest", status_code=202)
+def ingest_company(body: CompanyIngestRequest) -> dict[str, Any]:
+    """Queue asynchronous CNINFO PDF + AkShare metrics ingestion for any A-share stock."""
+    mgr = get_ingest_manager()
+    try:
+        job = mgr.submit(body.stock_code, years=body.years, run_async=True)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return job.to_dict()
+
+
+@app.get("/api/companies/ingest")
+def list_ingest_jobs() -> dict[str, Any]:
+    mgr = get_ingest_manager()
+    return {"jobs": mgr.list_recent()}
+
+
+@app.get("/api/companies/ingest/{job_id}")
+def get_ingest_job(job_id: str) -> dict[str, Any]:
+    mgr = get_ingest_manager()
+    job = mgr.get(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Ingest job not found")
+    return job.to_dict()
 
 
 @app.post("/api/chat", response_model=ChatResponse)

@@ -50,6 +50,13 @@
     <div class="sidebar-spacer"></div>
 
     <div class="sidebar-footer">
+      <button class="rail-action" onclick="openIngestModal()">
+        <span class="rail-action-left">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          添加标的
+        </span>
+        <span class="rail-tag">异步</span>
+      </button>
       <button class="rail-action" onclick="openMemoryDrawer()">
         <span class="rail-action-left">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2a7 7 0 0 1 7 7c0 2.6-1.4 4.8-3.5 6l-.5 3H9l-.5-3A7 7 0 0 1 5 9a7 7 0 0 1 7-7z"/><line x1="9" y1="21" x2="15" y2="21"/></svg>
@@ -446,6 +453,29 @@ ORDER BY net_profit_yi DESC</textarea>
     </div>
   </div>
 </aside>
+
+<!-- On-Demand Company Ingest Modal -->
+<div class="modal" id="ingestModal">
+  <div style="display:flex;justify-content:space-between;align-items:center;">
+    <div style="font-size:15px;font-weight:600;">动态接入 A 股标的</div>
+    <button class="mem-del" onclick="closeOverlays()" aria-label="关闭">✕</button>
+  </div>
+  <div style="font-size:12.5px;color:var(--text-secondary);line-height:1.55;">
+    输入 6 位 A 股代码后异步拉取巨潮年报摘要 PDF 与 AkShare 审计财报，完成后自动重建混合检索索引（约 20–60 秒，不阻塞对话）。
+  </div>
+  <div>
+    <label class="field-label">股票代码（6 位数字）</label>
+    <input id="ingestStockCode" class="field-input mono" maxlength="6" placeholder="例如 601318（中国平安）或 000858（五粮液）" />
+  </div>
+  <div id="ingestStatusBox" style="font-size:12px;color:var(--text-secondary);line-height:1.5;"></div>
+  <div style="height:4px;background:var(--border-subtle);border-radius:99px;overflow:hidden;display:none;" id="ingestProgressWrap">
+    <div id="ingestProgressBar" style="height:100%;width:0%;background:var(--accent-primary,#60a5fa);transition:width .3s ease;"></div>
+  </div>
+  <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:2px;">
+    <button class="ghost-btn" style="height:36px;padding:0 14px;" onclick="closeOverlays()">关闭</button>
+    <button class="btn-white" id="ingestSubmitBtn" onclick="submitCompanyIngest()">开始拉取入库</button>
+  </div>
+</div>
 
 <!-- Runtime Live LLM Config Modal -->
 <div class="modal" id="llmModal">

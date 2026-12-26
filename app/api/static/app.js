@@ -77,6 +77,72 @@ function closeOverlays() {
   document.getElementById("inspectorDrawer").classList.remove("open");
   document.getElementById("memoryDrawer").classList.remove("open");
   document.getElementById("llmModal").classList.remove("open");
+  const ingestModal = document.getElementById("ingestModal");
+  if (ingestModal) ingestModal.classList.remove("open");
+}
+
+let _ingestPollTimer = null;
+
+function openIngestModal() {
+  closeOverlays();
+  document.getElementById("backdrop").classList.add("open");
+  document.getElementById("ingestModal").classList.add("open");
+}
+
+async function submitCompanyIngest() {
+  const code = (document.getElementById("ingestStockCode").value || "").trim();
+  const statusBox = document.getElementById("ingestStatusBox");
+  const barWrap = document.getElementById("ingestProgressWrap");
+  const bar = document.getElementById("ingestProgressBar");
+  const btn = document.getElementById("ingestSubmitBtn");
+
+  if (!/^\d{6}$/.test(code)) {
+    statusBox.style.color = "#f87171";
+    statusBox.textContent = "请输入 6 位数字 A 股代码（例如 601318）。";
+    return;
+  }
+
+  btn.disabled = true;
+  barWrap.style.display = "block";
+  bar.style.width = "10%";
+  statusBox.style.color = "var(--text-secondary)";
+  statusBox.textContent = "正在提交异步入库任务...";
+
+  try {
+    const res = await fetch("/api/companies/ingest", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ stock_code: code, years: [2024, 2025] }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "提交失败");
+
+    if (_ingestPollTimer) clearInterval(_ingestPollTimer);
+    const poll = async () => {
+      const jr = await fetch(`/api/companies/ingest/${data.job_id}`);
+      const job = await jr.json();
+      bar.style.width = `${job.progress_pct || 0}%`;
+      statusBox.textContent = job.message || job.status;
+      if (job.status === "completed") {
+        clearInterval(_ingestPollTimer);
+        btn.disabled = false;
+        statusBox.style.color = "#34d399";
+        state.metrics = [];
+        state.pdfs = [];
+        if (typeof loadHealth === "function") loadHealth();
+      } else if (job.status === "failed") {
+        clearInterval(_ingestPollTimer);
+        btn.disabled = false;
+        statusBox.style.color = "#f87171";
+      }
+    };
+    await poll();
+    _ingestPollTimer = setInterval(poll, 2000);
+  } catch (err) {
+    btn.disabled = false;
+    statusBox.style.color = "#f87171";
+    statusBox.textContent = `提交失败：${err.message}`;
+  }
 }
 
 function openInspectorDrawer(tab = "trace") {

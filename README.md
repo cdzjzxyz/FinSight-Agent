@@ -50,6 +50,9 @@ flowchart TD
 5. **标准 MCP Server + OpenClaw 生态集成**：
    - [mcp_server/server.py](mcp_server/server.py) 基于官方 MCP Python SDK 暴露 5 个标准工具（`query_financial_sql`、`search_annual_report`、`compare_companies_metrics`、`get_company_overview`、`manage_research_memory`）。
    - 附带 [integrations/openclaw-finsight-skill/SKILL.md](integrations/openclaw-finsight-skill/SKILL.md) 与 `mcp_config.json`，可直接挂载到 OpenClaw / Claude Desktop / Cursor。
+6. **按需异步接入任意 A 股标的（离线/在线解耦）**：
+   - 提供 `POST /api/companies/ingest`（校验 6 位代码、单写锁限流，立即返回 `202` 与 `job_id`）及 `GET /api/companies/ingest/{job_id}` 轮询进度接口（[app/ingest/service.py](app/ingest/service.py)）。
+   - 前端侧边栏新增 **“添加标的”** 弹窗，后台异步拉取巨潮年报摘要 PDF 与 AkShare 审计财报、参数化 Upsert 入库 SQLite、动态注册别名并重建 Chroma/BM25 混合索引，不阻塞正常流式对话。
 
 ---
 

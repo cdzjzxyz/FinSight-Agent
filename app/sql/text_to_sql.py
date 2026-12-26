@@ -74,6 +74,23 @@ COMPANY_ALIASES: dict[str, str] = {
     "600276": "恒瑞医药",
 }
 
+
+def register_dynamic_company(stock_code: str, company_name: str) -> None:
+    """Register a dynamically ingested A-share company for NL routing & memory."""
+    code = (stock_code or "").strip()
+    name = (company_name or "").strip()
+    if not code or not name:
+        return
+    COMPANY_ALIASES[code] = name
+    COMPANY_ALIASES[name] = name
+    try:
+        from app.memory import long_term_memory
+
+        if name not in long_term_memory.KNOWN_COMPANIES:
+            long_term_memory.KNOWN_COMPANIES.append(name)
+    except Exception:
+        pass
+
 METRIC_COLUMN_MAP: list[tuple[str, str, str]] = [
     (r"研发费用率|研发占比|研发强度", "rd_ratio_pct", "研发费用率(%)"),
     (r"研发费用|研发投入|研发支出", "rd_expense_yi", "研发费用(亿元)"),

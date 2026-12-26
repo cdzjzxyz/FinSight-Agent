@@ -1,0 +1,170 @@
+{
+  "companies": [
+    {
+      "stock_code": "600519",
+      "company_name": "贵州茅台",
+      "full_name": "贵州茅台酒股份有限公司",
+      "exchange": "SSE",
+      "cninfo_column": "sse",
+      "industry": "白酒与食品饮料",
+      "headquarters": "贵州遵义"
+    },
+    {
+      "stock_code": "300750",
+      "company_name": "宁德时代",
+      "full_name": "宁德时代新能源科技股份有限公司",
+      "exchange": "SZSE",
+      "cninfo_column": "szse",
+      "industry": "动力电池与储能",
+      "headquarters": "福建宁德"
+    },
+    {
+      "stock_code": "002594",
+      "company_name": "比亚迪",
+      "full_name": "比亚迪股份有限公司",
+      "exchange": "SZSE",
+      "cninfo_column": "szse",
+      "industry": "新能源汽车与电子",
+      "headquarters": "广东深圳"
+    },
+    {
+      "stock_code": "000333",
+      "company_name": "美的集团",
+      "full_name": "美的集团股份有限公司",
+      "exchange": "SZSE",
+      "cninfo_column": "szse",
+      "industry": "智能家居与工业技术",
+      "headquarters": "广东佛山"
+    },
+    {
+      "stock_code": "002230",
+      "company_name": "科大讯飞",
+      "full_name": "科大讯飞股份有限公司",
+      "exchange": "SZSE",
+      "cninfo_column": "szse",
+      "industry": "人工智能与语音大模型",
+      "headquarters": "安徽合肥"
+    },
+    {
+      "stock_code": "600276",
+      "company_name": "恒瑞医药",
+      "full_name": "江苏恒瑞医药股份有限公司",
+      "exchange": "SSE",
+      "cninfo_column": "sse",
+      "industry": "创新药与医药制造",
+      "headquarters": "江苏连云港"
+    }
+  ],
+  "pdf_count": 12,
+  "metric_rows": 24,
+  "pdfs": [
+    {
+      "stock_code": "600519",
+      "company_name": "贵州茅台",
+      "fiscal_year": 2024,
+      "title": "贵州茅台2024年年度报告摘要",
+      "file_name": "600519_贵州茅台_2024年年度报告摘要.pdf",
+      "source_url": "https://static.cninfo.com.cn/finalpage/2025-04-03/1222993909.PDF",
+      "size_kb": 534.1
+    },
+    {
+      "stock_code": "600519",
+      "company_name": "贵州茅台",
+      "fiscal_year": 2025,
+      "title": "贵州茅台2025年年度报告摘要",
+      "file_name": "600519_贵州茅台_2025年年度报告摘要.pdf",
+      "source_url": "https://static.cninfo.com.cn/finalpage/2026-04-17/1225114731.PDF",
+      "size_kb": 215.4
+    },
+    {
+      "stock_code": "300750",
+      "company_name": "宁德时代",
+      "fiscal_year": 2024,
+      "title": "2024年年度报告摘要",
+      "file_name": "300750_宁德时代_2024年年度报告摘要.pdf",
+      "source_url": "https://static.cninfo.com.cn/finalpage/2025-03-15/1222806928.PDF",
+      "size_kb": 338.6
+    },
+    {
+      "stock_code": "300750",
+      "company_name": "宁德时代",
+      "fiscal_year": 2025,
+      "title": "2025年年度报告摘要",
+      "file_name": "300750_宁德时代_2025年年度报告摘要.pdf",
+      "source_url": "https://static.cninfo.com.cn/finalpage/2026-03-10/1225002213.PDF",
+      "size_kb": 263.6
+    },
+    {
+      "stock_code": "002594",
+      "company_name": "比亚迪",
+      "fiscal_year": 2024,
+      "title": "2024年年度报告摘要",
+      "file_name": "002594_比亚迪_2024年年度报告摘要.pdf",
+      "source_url": "https://static.cninfo.com.cn/finalpage/2025-03-25/1222881505.PDF",
+      "size_kb": 328.9
+    },
+    {
+      "stock_code": "002594",
+      "company_name": "比亚迪",
+      "fiscal_year": 2025,
+      "title": "2025年年度报告摘要",
+      "file_name": "002594_比亚迪_2025年年度报告摘要.pdf",
+      "source_url": "https://static.cninfo.com.cn/finalpage/2026-03-28/1225045350.PDF",
+      "size_kb": 177.1
+    },
+    {
+      "stock_code": "000333",
+      "company_name": "美的集团",
+      "fiscal_year": 2024,
+      "title": "2024年年度报告摘要",
+      "file_name": "000333_美的集团_2024年年度报告摘要.pdf",
+      "source_url": "https://static.cninfo.com.cn/finalpage/2025-03-29/1222951198.PDF",
+      "size_kb": 505.6
+    },
+    {
+      "stock_code": "000333",
+      "company_name": "美的集团",
+      "fiscal_year": 2025,
+      "title": "2025年年度报告摘要",
+      "file_name": "000333_美的集团_2025年年度报告摘要.pdf",
+      "source_url": "https://static.cninfo.com.cn/finalpage/2026-03-31/1225058109.PDF",
+      "size_kb": 286.8
+    },
+    {
+      "stock_code": "002230",
+      "company_name": "科大讯飞",
+      "fiscal_year": 2024,
+      "title": "2024年年度报告摘要",
+      "file_name": "002230_科大讯飞_2024年年度报告摘要.pdf",
+      "source_url": "https://static.cninfo.com.cn/finalpage/2025-04-22/1223191205.PDF",
+      "size_kb": 323.7
+    },
+    {
+      "stock_code": "002230",
+      "company_name": "科大讯飞",
+      "fiscal_year": 2025,
+      "title": "2025年年度报告摘要",
+      "file_name": "002230_科大讯飞_2025年年度报告摘要.pdf",
+      "source_url": "https://static.cninfo.com.cn/finalpage/2026-04-29/1225233580.PDF",
+      "size_kb": 310.7
+    },
+    {
+      "stock_code": "600276",
+      "company_name": "恒瑞医药",
+      "fiscal_year": 2024,
+      "title": "恒瑞医药2024年年度报告摘要",
+      "file_name": "600276_恒瑞医药_2024年年度报告摘要.pdf",
+      "source_url": "https://static.cninfo.com.cn/finalpage/2025-03-31/1222961969.PDF",
+      "size_kb": 2142.7
+    },
+    {
+      "stock_code": "600276",
+      "company_name": "恒瑞医药",
+      "fiscal_year": 2025,
+      "title": "恒瑞医药2025年年度报告摘要",
+      "file_name": "600276_恒瑞医药_2025年年度报告摘要.pdf",
+      "source_url": "https://static.cninfo.com.cn/finalpage/2026-03-26/1225032582.PDF",
+      "size_kb": 608.5
+    }
+  ]
+}

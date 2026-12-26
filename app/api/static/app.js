@@ -1,0 +1,883 @@
+/* FinSight · Obsidian Minimal Controller */
+
+const state = {
+  sessionId: "web-" + Math.random().toString(36).slice(2, 10),
+  mode: "dual_engine",
+  companies: [],
+  metrics: [],
+  pdfs: [],
+  currentPdf: null,
+  currentPdfPage: 1,
+  evalSummary: null,
+  evalDataset: [],
+  sortKey: "revenue_yi",
+  sortAsc: false,
+  lastRun: { traces: [], sql: null, citations: [] },
+};
+
+const COMP_COLORS = {
+  "贵州茅台": "#f87171",
+  "宁德时代": "#34d399",
+  "比亚迪": "#60a5fa",
+  "美的集团": "#c084fc",
+  "科大讯飞": "#fbbf24",
+  "恒瑞医药": "#22d3ee",
+};
+
+const VIEW_TITLES = {
+  research: "智能投研",
+  analytics: "数据看板",
+  pdflab: "年报与 SQL",
+  evallab: "评测实验室",
+};
+
+const SVG = {
+  doc: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>`,
+  db: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/></svg>`,
+  shield: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>`,
+  check: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>`,
+  chevron: `<svg class="trace-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>`,
+};
+
+// ==================== NAVIGATION & OVERLAYS ====================
+
+function switchView(view) {
+  document.querySelectorAll(".view-pane").forEach(el => el.classList.remove("active"));
+  document.getElementById(`view-${view}`).classList.add("active");
+  document.querySelectorAll(".nav-btn").forEach(b => b.classList.toggle("active", b.dataset.view === view));
+  document.getElementById("topPageTitle").textContent = VIEW_TITLES[view] || "FinSight";
+
+  if (view === "analytics" && !state.metrics.length) loadAnalyticsData();
+  if (view === "pdflab" && !state.pdfs.length) loadPdfList();
+  if (view === "evallab" && !state.evalSummary) loadEvalData();
+}
+
+function setMode(mode) {
+  state.mode = mode;
+  document.querySelectorAll(".seg-btn").forEach(b => b.classList.toggle("active", b.dataset.mode === mode));
+}
+
+function toggleSidebar() {
+  document.querySelector(".app-shell").classList.toggle("sidebar-collapsed");
+}
+
+function toggleStatusPopover(evt) {
+  evt.stopPropagation();
+  document.getElementById("statusPopover").classList.toggle("open");
+}
+
+document.addEventListener("click", () => {
+  const pop = document.getElementById("statusPopover");
+  if (pop) pop.classList.remove("open");
+});
+
+function closeOverlays() {
+  document.getElementById("backdrop").classList.remove("open");
+  document.getElementById("pdfDrawer").classList.remove("open");
+  document.getElementById("inspectorDrawer").classList.remove("open");
+  document.getElementById("memoryDrawer").classList.remove("open");
+  document.getElementById("llmModal").classList.remove("open");
+}
+
+function openInspectorDrawer(tab = "trace") {
+  closeOverlays();
+  document.getElementById("backdrop").classList.add("open");
+  document.getElementById("inspectorDrawer").classList.add("open");
+  switchInspectorTab(tab);
+}
+
+function switchInspectorTab(tab) {
+  document.querySelectorAll(".drawer-tab").forEach(b => b.classList.toggle("active", b.dataset.itab === tab));
+  document.querySelectorAll(".drawer-tab-pane").forEach(p => p.classList.toggle("active", p.id === `itab-${tab}`));
+}
+
+function openMemoryDrawer() {
+  closeOverlays();
+  document.getElementById("backdrop").classList.add("open");
+  document.getElementById("memoryDrawer").classList.add("open");
+  refreshMemory();
+}
+
+function openLlmModal() {
+  closeOverlays();
+  document.getElementById("backdrop").classList.add("open");
+  document.getElementById("llmModal").classList.add("open");
+  document.getElementById("llmModalMsg").textContent = "";
+}
+
+// ==================== SYSTEM HEALTH & LLM ====================
+
+async function loadHealth() {
+  try {
+    const r = await fetch("/api/health");
+    const d = await r.json();
+    const isLive = d.llm_mode === "live_llm";
+    document.getElementById("llmModeTag").textContent = isLive ? d.llm_model : "Local";
+    document.getElementById("sysStatusText").textContent = "服务在线";
+    document.getElementById("spDb").textContent = `${d.database_dialect} (${d.financial_rows} 条)`;
+    document.getElementById("spRag").textContent = `${d.rag_chunks_v2} 块`;
+    document.getElementById("spCache").textContent = d.session_cache_backend === "redis" ? "Redis" : "内存 LRU";
+    document.getElementById("spModel").textContent = isLive ? d.llm_model : "本地证据引擎";
+  } catch (e) {
+    document.getElementById("sysStatusText").textContent = "服务离线";
+  }
+}
+
+function formatTraceStep(payload) {
+  const nodeNames = {
+    memory_recall: "记忆召回",
+    planner: "任务规划",
+    sql_researcher: "只读 SQL 查数",
+    rag_researcher: "年报混合检索",
+    parallel_research: "并行子代理汇合",
+    evidence_verifier: "证据与步数核验",
+    synthesizer: "研报综合生成",
+  };
+  const label = nodeNames[payload.node] || payload.node;
+  const det = String(payload.detail || "");
+  let desc = det;
+
+  if (payload.node === "memory_recall") {
+    const rec = det.match(/recalled=(\d+)/)?.[1] || "0";
+    const hist = det.match(/history_msgs=(\d+)/)?.[1] || "0";
+    desc = `召回 ${rec} 条长期偏好 · ${hist} 条历史消息`;
+  } else if (payload.node === "planner") {
+    const intentMap = { sql_only: "SQL 精确查数", rag_only: "年报混合检索", hybrid_research: "并行双引擎", out_of_scope: "边界护栏拦截" };
+    const intent = intentMap[det.match(/intent=([a-z_]+)/)?.[1]] || "安全护栏";
+    const comps = det.match(/companies=\[([^\]]*)\]/)?.[1]?.replace(/'/g, "") || "";
+    desc = comps ? `${intent} · 目标：${comps}` : intent;
+  } else if (payload.node === "sql_researcher") {
+    const rows = det.match(/rows=(\d+)/)?.[1] || "0";
+    const att = det.match(/attempts=(\d+)/)?.[1] || "1";
+    const ok = det.includes("guardrail=True") ? "AST 护栏通过" : "护栏拦截";
+    desc = `${ok} · 返回 ${rows} 条${Number(att) > 1 ? `（反思重试 ${att} 次）` : ""}`;
+  } else if (payload.node === "rag_researcher") {
+    const hits = det.match(/hits=(\d+)/)?.[1] || "0";
+    const top = det.match(/top_citation=(\[[^\]]+\])/)?.[1] || "";
+    desc = `命中 ${hits} 段年报${top ? ` · 首条 ${top}` : ""}`;
+  } else if (payload.node === "parallel_research") {
+    const sRows = det.match(/sql_rows=(\d+)/)?.[1] || "0";
+    const rHits = det.match(/rag_hits=(\d+)/)?.[1] || "0";
+    desc = `并发完成 SQL ${sRows} 条与年报 ${rHits} 段检索`;
+  } else if (payload.node === "evidence_verifier") {
+    const vRag = det.match(/verified_rag=(\d+)/)?.[1] || "0";
+    desc = `步数未触熔断 · 核验 ${vRag} 段年报依据`;
+  } else if (payload.node === "synthesizer") {
+    desc = det.includes("live_llm") ? "在线大模型深度撰写完成" : (det.includes("guardrail") ? "安全边界拒答" : "本地结构化证据综合完成");
+  }
+  return { label, desc };
+}
+
+async function saveLlmSettings() {
+  const msg = document.getElementById("llmModalMsg");
+  msg.style.color = "var(--text-muted)";
+  msg.textContent = "正在更新…";
+  try {
+    const r = await fetch("/api/settings/llm", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        api_key: document.getElementById("llmApiKey").value,
+        base_url: document.getElementById("llmBaseUrl").value,
+        model: document.getElementById("llmModel").value,
+      }),
+    });
+    const d = await r.json();
+    msg.style.color = "var(--semantic-up)";
+    msg.textContent = d.llm_mode === "live_llm" ? `已切换至 ${d.llm_model}` : "已切回本地证据引擎";
+    await loadHealth();
+    setTimeout(closeOverlays, 600);
+  } catch (e) {
+    msg.style.color = "var(--semantic-down)";
+    msg.textContent = "配置失败：" + e;
+  }
+}
+
+// ==================== MARKDOWN RENDERER ====================
+
+function escHtml(s) {
+  return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
+function inlineFormat(s) {
+  let out = escHtml(s)
+    .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
+    .replace(/`([^`]+)`/g, "<code>$1</code>")
+    .replace(/\*([^*]+)\*/g, "<em>$1</em>");
+
+  out = out.replace(
+    /\[([^\[\]\s]+)\s+(202\d)年报\s+P(\d+)\]/g,
+    (_, comp, yr, pg) =>
+      `<button type="button" class="inline-cite" onclick="openPdfDrawer('${comp}', ${yr}, ${pg})" title="点击核验原版 PDF 第${pg}页">${SVG.doc}<span>${comp} ${yr}年报 P${pg}</span></button>`
+  );
+  out = out.replace(
+    /\[财务数据库:([^\]]+)\]/g,
+    (_, tbl) => `<span class="inline-cite db">${SVG.db}<span>${tbl.trim()}</span></span>`
+  );
+  return out;
+}
+
+function renderMarkdown(md) {
+  const lines = String(md || "").replace(/\r/g, "").split("\n");
+  let html = "";
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i].trim();
+    if (!line) { i++; continue; }
+
+    if (line.startsWith("|") && line.endsWith("|") && i + 1 < lines.length && /^\|[\s|:-]+\|$/.test(lines[i + 1].trim())) {
+      const headers = line.slice(1, -1).split("|").map(c => c.trim());
+      i += 2;
+      let rowsHtml = "";
+      while (i < lines.length && lines[i].trim().startsWith("|") && lines[i].trim().endsWith("|")) {
+        const cols = lines[i].trim().slice(1, -1).split("|").map(c => c.trim());
+        rowsHtml += "<tr>" + cols.map((c, idx) => {
+          const h = headers[idx] || "";
+          const isNumericCol = idx >= 2 && /^-?[\d.,]+%?$/.test(c);
+          const classes = [];
+          if (isNumericCol) classes.push("num-col");
+          if (h.includes("同比")) {
+            const num = parseFloat(c);
+            if (!isNaN(num)) classes.push(num > 0 ? "val-up" : (num < 0 ? "val-down" : ""));
+          }
+          return `<td class="${classes.join(" ")}">${inlineFormat(c)}</td>`;
+        }).join("") + "</tr>";
+        i++;
+      }
+      const thHtml = headers.map((h, idx) => {
+        const numTh = idx >= 2 && (h.includes("亿") || h.includes("%") || h.includes("财年") || h.includes("元") || h.includes("净现比"));
+        return `<th class="${numTh ? "num-col" : ""}">${inlineFormat(h)}</th>`;
+      }).join("");
+      html += `<div class="table-wrap"><table><thead><tr>${thHtml}</tr></thead><tbody>${rowsHtml}</tbody></table></div>`;
+      continue;
+    }
+
+    if (line.startsWith("### ")) {
+      html += `<h3>${inlineFormat(line.slice(4))}</h3>`;
+      i++; continue;
+    }
+    if (line.startsWith("> ")) {
+      html += `<blockquote>${inlineFormat(line.slice(2))}</blockquote>`;
+      i++; continue;
+    }
+    html += `<p>${inlineFormat(line)}</p>`;
+    i++;
+  }
+  return html;
+}
+
+// ==================== VIEW 1: IMMERSIVE SSE RESEARCH ====================
+
+function resetThread() {
+  state.sessionId = "web-" + Math.random().toString(36).slice(2, 10);
+  const container = document.getElementById("threadContainer");
+  container.innerHTML = "";
+  container.style.display = "none";
+  document.getElementById("heroStage").style.display = "flex";
+}
+
+function askPreset(text) {
+  switchView("research");
+  document.getElementById("queryInput").value = text;
+  sendQuery();
+}
+
+async function sendQuery() {
+  const input = document.getElementById("queryInput");
+  const btn = document.getElementById("sendBtn");
+  const q = input.value.trim();
+  if (!q) return;
+
+  document.getElementById("heroStage").style.display = "none";
+  const container = document.getElementById("threadContainer");
+  container.style.display = "flex";
+
+  const scroll = document.getElementById("threadScroll");
+  const turn = document.createElement("article");
+  turn.className = "turn-block";
+
+  const qEl = document.createElement("h2");
+  qEl.className = "turn-question";
+  qEl.textContent = q;
+
+  // Collapsible Single-Line Execution Trace Capsule
+  const disclosure = document.createElement("div");
+  disclosure.className = "trace-disclosure";
+  disclosure.innerHTML = `
+    <button type="button" class="trace-toggle" onclick="this.parentElement.classList.toggle('open')">
+      <span class="trace-summary-left">
+        <span class="trace-ok-dot"></span>
+        <span class="trace-summary-text">正在规划 LangGraph 检索路径…</span>
+        <span class="trace-summary-meta"></span>
+      </span>
+      ${SVG.chevron}
+    </button>
+    <div class="trace-drawer-body">
+      <div class="stepper-list"></div>
+      <div class="sql-slot"></div>
+    </div>`;
+
+  const sourceStrip = document.createElement("div");
+  sourceStrip.className = "source-strip";
+  sourceStrip.style.display = "none";
+
+  const prose = document.createElement("div");
+  prose.className = "prose";
+  prose.innerHTML = `<p style="color:var(--text-muted)">正在检索审计财务库与官方年报摘要…</p>`;
+
+  turn.appendChild(qEl);
+  turn.appendChild(disclosure);
+  turn.appendChild(sourceStrip);
+  turn.appendChild(prose);
+  container.appendChild(turn);
+  scroll.scrollTop = scroll.scrollHeight;
+
+  const summaryText = disclosure.querySelector(".trace-summary-text");
+  const summaryMeta = disclosure.querySelector(".trace-summary-meta");
+  const statusDot = disclosure.querySelector(".trace-ok-dot");
+  const stepperList = disclosure.querySelector(".stepper-list");
+  const sqlSlot = disclosure.querySelector(".sql-slot");
+
+  state.lastRun = { traces: [], sql: null, citations: [] };
+  document.getElementById("inspTraceList").innerHTML = "";
+  document.getElementById("inspCitList").innerHTML = `<div style="font-size:12.5px;color:var(--text-muted);">检索中…</div>`;
+  document.getElementById("inspSqlBox").innerHTML = `<div style="font-size:12.5px;color:var(--text-muted);">等待 SQL 子代理…</div>`;
+
+  input.value = "";
+  btn.disabled = true;
+
+  try {
+    const resp = await fetch("/api/chat/stream", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        query: q,
+        session_id: state.sessionId,
+        user_id: document.getElementById("userIdInput").value.trim() || "analyst_zhao",
+        mode: state.mode,
+        use_cache: false,
+      }),
+    });
+
+    const reader = resp.body.getReader();
+    const decoder = new TextDecoder("utf-8");
+    let buffer = "";
+    let answerText = "";
+    let curEvent = "message";
+    let sqlRowCount = 0;
+    let pdfCitCount = 0;
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split("\n");
+      buffer = lines.pop() || "";
+
+      for (const line of lines) {
+        if (line.startsWith("event:")) {
+          curEvent = line.slice(6).trim();
+        } else if (line.startsWith("data:")) {
+          const raw = line.slice(5).trim();
+          if (!raw) continue;
+          const payload = JSON.parse(raw);
+
+          if (curEvent === "trace") {
+            const hl = payload.node === "parallel_research" ? "highlight" : "";
+            const { label, desc } = formatTraceStep(payload);
+            const stepHtml = `
+              <div class="stepper-item ${hl}">
+                <div><span class="stepper-name">${escHtml(label)}</span><span class="stepper-det">${escHtml(desc)}</span></div>
+                <span class="stepper-ms">${payload.latency_ms}ms</span>
+              </div>`;
+            stepperList.innerHTML += stepHtml;
+            document.getElementById("inspTraceList").innerHTML += stepHtml;
+          } else if (curEvent === "sql") {
+            sqlRowCount = payload.row_count || 0;
+            const sqlHtml = `
+              <div class="sql-audit-meta">
+                <strong>${payload.guardrail_passed ? "只读 AST 护栏通过" : "护栏已拦截"} · 返回 ${payload.row_count} 行</strong>
+                <span class="mono">${payload.latency_ms}ms</span>
+              </div>
+              <div class="sql-code-block">${escHtml(payload.sql)}</div>`;
+            sqlSlot.innerHTML = sqlHtml;
+            document.getElementById("inspSqlBox").innerHTML = sqlHtml;
+          } else if (curEvent === "citations" && payload.length) {
+            sourceStrip.style.display = "flex";
+            pdfCitCount = payload.filter(c => c.source_type === "annual_report").length;
+            sourceStrip.innerHTML = payload.map(c => {
+              const isPdf = c.source_type === "annual_report" && c.company && c.fiscal_year && c.page_num;
+              if (isPdf) {
+                return `<button type="button" class="source-chip" onclick="openPdfDrawer('${c.company}', ${c.fiscal_year}, ${c.page_num})"><span class="source-dot"></span>${escHtml(c.company)} ${c.fiscal_year}年报 · P${c.page_num}</button>`;
+              }
+              return `<span class="source-chip db"><span class="source-dot db"></span>审计财务库 · ${sqlRowCount || ""}条</span>`;
+            }).join("");
+            document.getElementById("inspCitList").innerHTML = payload.map(c => {
+              const isPdf = c.source_type === "annual_report" && c.company && c.fiscal_year && c.page_num;
+              const onclick = isPdf ? `onclick="openPdfDrawer('${c.company}', ${c.fiscal_year}, ${c.page_num})"` : "";
+              return `
+                <div class="chunk-entry" style="${isPdf ? "cursor:pointer;" : ""}" ${onclick}>
+                  <div class="chunk-meta">
+                    <span style="color:var(--text-primary);font-weight:500;">${escHtml(c.label)}</span>
+                    <span>${isPdf ? "查看原页 →" : "财务库"}</span>
+                  </div>
+                  <div style="font-size:12px;color:var(--text-secondary);line-height:1.55;">${escHtml((c.excerpt || "").slice(0, 150))}</div>
+                </div>`;
+            }).join("");
+          } else if (curEvent === "token") {
+            answerText += payload.delta;
+            prose.innerHTML = renderMarkdown(answerText);
+            scroll.scrollTop = scroll.scrollHeight;
+          } else if (curEvent === "done") {
+            const intentMap = {
+              sql_only: "只读 SQL 精确查数完成",
+              rag_only: "年报混合检索与重排完成",
+              hybrid_research: "并行双引擎研究完成",
+              out_of_scope: "安全与防幻觉护栏已拦截",
+            };
+            if (payload.intent === "out_of_scope") statusDot.classList.add("guard");
+            summaryText.textContent = intentMap[payload.intent] || payload.intent;
+            const parts = [];
+            if (sqlRowCount) parts.push(`SQL ${sqlRowCount}行`);
+            if (pdfCitCount) parts.push(`年报 ${pdfCitCount}页`);
+            parts.push(`${payload.steps_used}步`);
+            parts.push(`${payload.total_latency_ms}ms`);
+            summaryMeta.textContent = parts.join(" · ");
+            refreshMemory();
+          }
+        }
+      }
+    }
+  } catch (err) {
+    prose.innerHTML = `<p style="color:var(--semantic-down)">请求失败：${escHtml(err)}</p>`;
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+// ==================== LONG-TERM MEMORY ====================
+
+async function refreshMemory() {
+  const uid = document.getElementById("userIdInput").value.trim() || "analyst_zhao";
+  try {
+    const r = await fetch(`/api/memory/${encodeURIComponent(uid)}`);
+    const d = await r.json();
+    const facts = d.facts || [];
+    document.getElementById("memCountTag").textContent = String(facts.length);
+    const box = document.getElementById("memoryList");
+    if (!facts.length) {
+      box.innerHTML = `<div style="font-size:12.5px;color:var(--text-muted);line-height:1.6;">暂无长期记忆。在对话中说“我长期关注宁德时代，更看重现金流”即可自动抽取，或在下方手动添加。</div>`;
+      return;
+    }
+    box.innerHTML = facts.map(f => `
+      <div class="mem-row">
+        <div>
+          <div class="mem-cat">${escHtml(f.category)}</div>
+          <div style="font-size:13px;color:var(--text-primary);line-height:1.5;">${escHtml(f.content)}</div>
+        </div>
+        <button class="mem-del" onclick="deleteMemoryFact('${f.fact_id}')" aria-label="删除">✕</button>
+      </div>`).join("");
+  } catch (e) {}
+}
+
+async function addMemoryFact() {
+  const uid = document.getElementById("userIdInput").value.trim() || "analyst_zhao";
+  const content = document.getElementById("memTextInput").value.trim();
+  if (!content) return;
+  await fetch(`/api/memory/${encodeURIComponent(uid)}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ category: document.getElementById("memCatInput").value, content }),
+  });
+  document.getElementById("memTextInput").value = "";
+  refreshMemory();
+}
+
+async function deleteMemoryFact(factId) {
+  const uid = document.getElementById("userIdInput").value.trim() || "analyst_zhao";
+  await fetch(`/api/memory/${encodeURIComponent(uid)}/${encodeURIComponent(factId)}`, { method: "DELETE" });
+  refreshMemory();
+}
+
+// ==================== GLOBAL PDF CITATION DRAWER ====================
+
+async function openPdfDrawer(company, year, page) {
+  closeOverlays();
+  document.getElementById("backdrop").classList.add("open");
+  document.getElementById("pdfDrawer").classList.add("open");
+  document.getElementById("drawerTitle").textContent = `${company} · ${year}年年度报告摘要 · 第 ${page} 页`;
+  document.getElementById("drawerImgBox").innerHTML =
+    `<img src="/api/pdfs/render?company=${encodeURIComponent(company)}&fiscal_year=${year}&page_num=${page}" alt="官方年报原页" />`;
+
+  const box = document.getElementById("drawerChunksBox");
+  box.innerHTML = `<div style="font-size:12.5px;color:var(--text-muted)">加载解析分块…</div>`;
+  try {
+    const r = await fetch(`/api/pdfs/chunks?company=${encodeURIComponent(company)}&fiscal_year=${year}&page_num=${page}`);
+    const d = await r.json();
+    if (!d.chunks || !d.chunks.length) {
+      box.innerHTML = `<div style="font-size:12.5px;color:var(--text-muted)">本页无额外解析文本。</div>`;
+      return;
+    }
+    box.innerHTML = d.chunks.map((c, idx) => `
+      <div class="chunk-entry">
+        <div class="chunk-meta">
+          <span>#${idx + 1} · ${escHtml(c.section)}</span>
+          <span class="chunk-kind">${c.chunk_type === "table" ? "Markdown Table" : "Narrative"}</span>
+        </div>
+        <div class="prose" style="font-size:13px;">${renderMarkdown(c.content.replace(/^【[^】]+】\s*/, ""))}</div>
+      </div>`).join("");
+  } catch (e) {
+    box.innerHTML = `<div style="color:var(--semantic-down)">加载失败：${escHtml(e)}</div>`;
+  }
+}
+
+// ==================== VIEW 2: ANALYTICS ====================
+
+async function loadAnalyticsData() {
+  const r = await fetch("/api/companies");
+  const d = await r.json();
+  state.companies = d.companies || [];
+  state.metrics = d.metrics || [];
+
+  const sel = document.getElementById("tblCompFilter");
+  sel.innerHTML = `<option value="">全部 6 家公司</option>` +
+    state.companies.map(c => `<option value="${c.company_name}">${c.company_name} (${c.stock_code})</option>`).join("");
+
+  renderAnalyticsKpis();
+  renderAnalyticsCharts();
+  renderFinancialTable();
+}
+
+function renderAnalyticsKpis() {
+  const m25 = state.metrics.filter(m => m.fiscal_year === 2025);
+  if (!m25.length) return;
+  const topRev = [...m25].sort((a, b) => (b.revenue_yi || 0) - (a.revenue_yi || 0))[0];
+  const topNp = [...m25].sort((a, b) => (b.net_profit_yi || 0) - (a.net_profit_yi || 0))[0];
+  const topRd = [...m25].sort((a, b) => (b.rd_ratio_pct || 0) - (a.rd_ratio_pct || 0))[0];
+  const topOcf = [...m25].sort((a, b) => (b.operating_cashflow_yi || 0) - (a.operating_cashflow_yi || 0))[0];
+
+  document.getElementById("analyticsKpis").innerHTML = `
+    <div class="kpi-tile">
+      <div class="kpi-label">2025 营收榜首</div>
+      <div class="kpi-num tabular">${topRev.revenue_yi} 亿</div>
+      <div class="kpi-foot">${topRev.company_name} · <span class="val-up">+${topRev.revenue_yoy_pct}%</span></div>
+    </div>
+    <div class="kpi-tile">
+      <div class="kpi-label">2025 归母净利榜首</div>
+      <div class="kpi-num tabular">${topNp.net_profit_yi} 亿</div>
+      <div class="kpi-foot">${topNp.company_name} · 毛利率 ${topNp.gross_margin_pct}%</div>
+    </div>
+    <div class="kpi-tile">
+      <div class="kpi-label">2025 研发强度榜首</div>
+      <div class="kpi-num tabular">${topRd.rd_ratio_pct}%</div>
+      <div class="kpi-foot">${topRd.company_name} · 研发 ${topRd.rd_expense_yi} 亿</div>
+    </div>
+    <div class="kpi-tile">
+      <div class="kpi-label">2025 经营现金流榜首</div>
+      <div class="kpi-num tabular">${topOcf.operating_cashflow_yi} 亿</div>
+      <div class="kpi-foot">${topOcf.company_name} · 净现比 ${(topOcf.operating_cashflow_yi / topOcf.net_profit_yi).toFixed(2)}x</div>
+    </div>`;
+}
+
+function renderAnalyticsCharts() {
+  const metricKey = document.getElementById("trendMetricSel").value;
+  const years = [2022, 2023, 2024, 2025];
+  const comps = state.companies.map(c => c.company_name);
+
+  document.getElementById("trendLegend").innerHTML = comps.map(name =>
+    `<span class="legend-item"><span class="legend-dot" style="background:${COMP_COLORS[name]}"></span>${name}</span>`
+  ).join("");
+
+  const W = 560, H = 248, padL = 52, padR = 24, padT = 16, padB = 32;
+  const vals = state.metrics.map(m => Number(m[metricKey] || 0));
+  const maxVal = Math.max(...vals, 1) * 1.12;
+  const minVal = Math.min(...vals, 0);
+  const span = Math.max(maxVal - minVal, 1);
+
+  const xPos = idx => padL + (idx / (years.length - 1)) * (W - padL - padR);
+  const yPos = v => padT + (1 - (v - minVal) / span) * (H - padT - padB);
+
+  let grid = "";
+  for (let k = 0; k <= 4; k++) {
+    const val = minVal + (span * k) / 4;
+    const y = yPos(val);
+    grid += `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="rgba(255,255,255,0.06)"/>`;
+    grid += `<text x="${padL - 8}" y="${y + 4}" text-anchor="end" font-size="10.5" fill="#71717a" font-family="JetBrains Mono, monospace">${val.toFixed(0)}</text>`;
+  }
+  years.forEach((yr, idx) => {
+    grid += `<text x="${xPos(idx)}" y="${H - 8}" text-anchor="middle" font-size="11" fill="#a1a1aa" font-family="JetBrains Mono, monospace">${yr}</text>`;
+  });
+
+  let paths = "";
+  comps.forEach(comp => {
+    const color = COMP_COLORS[comp] || "#fafafa";
+    const pts = years.map((yr, idx) => {
+      const rec = state.metrics.find(m => m.company_name === comp && m.fiscal_year === yr);
+      const v = rec ? Number(rec[metricKey] || 0) : 0;
+      return { x: xPos(idx), y: yPos(v), v, yr };
+    });
+    const d = pts.map((p, idx) => `${idx === 0 ? "M" : "L"}${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ");
+    paths += `<path d="${d}" fill="none" stroke="${color}" stroke-width="2" stroke-linejoin="round"/>`;
+    pts.forEach(p => {
+      paths += `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="3.5" fill="${color}" stroke="#111114" stroke-width="1.5"><title>${comp} ${p.yr}年: ${p.v}</title></circle>`;
+    });
+  });
+  document.getElementById("trendChartBox").innerHTML = `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;">${grid}${paths}</svg>`;
+
+  // Horizontal Ranked Bar Chart
+  const barYr = Number(document.getElementById("barYearSel").value);
+  const barKey = document.getElementById("barMetricSel").value;
+  const rows = state.metrics.filter(m => m.fiscal_year === barYr).sort((a, b) => Number(b[barKey] || 0) - Number(a[barKey] || 0));
+  const bMax = Math.max(...rows.map(r => Number(r[barKey] || 0)), 1);
+  const BW = 460, BH = 248, bPadL = 74, bPadR = 64, rowH = 36;
+
+  let bars = "";
+  rows.forEach((r, idx) => {
+    const val = Number(r[barKey] || 0);
+    const y = 16 + idx * rowH;
+    const w = Math.max(4, (val / bMax) * (BW - bPadL - bPadR));
+    const color = COMP_COLORS[r.company_name] || "#fafafa";
+    bars += `<text x="${bPadL - 10}" y="${y + 14}" text-anchor="end" font-size="12" fill="#d4d4d8">${r.company_name}</text>`;
+    bars += `<rect x="${bPadL}" y="${y + 3}" width="${BW - bPadL - bPadR}" height="14" rx="4" fill="rgba(255,255,255,0.04)"/>`;
+    bars += `<rect x="${bPadL}" y="${y + 3}" width="${w.toFixed(1)}" height="14" rx="4" fill="${color}" opacity="0.88"/>`;
+    bars += `<text x="${(bPadL + w + 8).toFixed(1)}" y="${y + 14}" font-size="11.5" font-family="JetBrains Mono, monospace" fill="#fafafa">${val}</text>`;
+  });
+  document.getElementById("barChartBox").innerHTML = `<svg viewBox="0 0 ${BW} ${BH}" style="width:100%;height:auto;">${bars}</svg>`;
+}
+
+function sortFinTable(key) {
+  if (state.sortKey === key) state.sortAsc = !state.sortAsc;
+  else { state.sortKey = key; state.sortAsc = false; }
+  renderFinancialTable();
+}
+
+function renderFinancialTable() {
+  const filterComp = document.getElementById("tblCompFilter").value;
+  let rows = state.metrics.filter(m => !filterComp || m.company_name === filterComp);
+  rows.sort((a, b) => {
+    const av = a[state.sortKey] ?? -999999;
+    const bv = b[state.sortKey] ?? -999999;
+    return state.sortAsc ? (av > bv ? 1 : -1) : (av < bv ? 1 : -1);
+  });
+
+  const cols = [
+    ["company_name", "公司", false],
+    ["fiscal_year", "财年", true],
+    ["revenue_yi", "营收(亿)", true],
+    ["revenue_yoy_pct", "营收同比(%)", true],
+    ["net_profit_yi", "归母净利(亿)", true],
+    ["net_profit_yoy_pct", "净利同比(%)", true],
+    ["gross_margin_pct", "毛利率(%)", true],
+    ["roe_pct", "ROE(%)", true],
+    ["rd_expense_yi", "研发费用(亿)", true],
+    ["rd_ratio_pct", "研发率(%)", true],
+    ["operating_cashflow_yi", "现金流(亿)", true],
+    ["debt_ratio_pct", "负债率(%)", true],
+  ];
+
+  const th = cols.map(([k, lbl, isNum]) =>
+    `<th class="${isNum ? "num-col" : ""}" style="cursor:pointer" onclick="sortFinTable('${k}')">${lbl}${state.sortKey === k ? (state.sortAsc ? " ↑" : " ↓") : ""}</th>`
+  ).join("");
+  const trs = rows.map(r => `<tr>${cols.map(([k, _, isNum]) => {
+    const v = r[k];
+    const cls = [];
+    if (isNum) cls.push("num-col");
+    if (k.includes("yoy") && v !== null) cls.push(v > 0 ? "val-up" : (v < 0 ? "val-down" : ""));
+    return `<td class="${cls.join(" ")}">${v === null || v === undefined ? "—" : v}</td>`;
+  }).join("")}</tr>`).join("");
+
+  document.getElementById("financialTableWrap").innerHTML = `<table class="fin-table"><thead><tr>${th}</tr></thead><tbody>${trs}</tbody></table>`;
+}
+
+function exportFinancialCsv() {
+  if (!state.metrics.length) return;
+  const headers = Object.keys(state.metrics[0]);
+  const lines = [headers.join(",")].concat(state.metrics.map(r => headers.map(h => JSON.stringify(r[h] ?? "")).join(",")));
+  const blob = new Blob(["\uFEFF" + lines.join("\n")], { type: "text/csv;charset=utf-8;" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "finsight_a_share_financials_2022_2025.csv";
+  a.click();
+}
+
+// ==================== VIEW 3: PDF & SQL LAB ====================
+
+async function loadPdfList() {
+  const r = await fetch("/api/pdfs");
+  const d = await r.json();
+  state.pdfs = d.pdfs || [];
+  const sel = document.getElementById("pdfDocSelect");
+  sel.innerHTML = state.pdfs.map((p, idx) =>
+    `<option value="${idx}">${p.company} (${p.stock_code}) · ${p.fiscal_year}年报摘要 (${p.page_count}页)</option>`
+  ).join("");
+  if (state.pdfs.length) {
+    state.currentPdf = state.pdfs[0];
+    state.currentPdfPage = 1;
+    renderPdfLabPage();
+  }
+}
+
+function onSelectPdfDoc() {
+  state.currentPdf = state.pdfs[Number(document.getElementById("pdfDocSelect").value)];
+  state.currentPdfPage = 1;
+  renderPdfLabPage();
+}
+
+function stepPdfPage(delta) {
+  if (!state.currentPdf) return;
+  const next = state.currentPdfPage + delta;
+  if (next < 1 || next > state.currentPdf.page_count) return;
+  state.currentPdfPage = next;
+  renderPdfLabPage();
+}
+
+async function renderPdfLabPage() {
+  const doc = state.currentPdf;
+  if (!doc) return;
+  const p = state.currentPdfPage;
+  document.getElementById("pdfPageIndicator").textContent = `P${p} / ${doc.page_count}`;
+  document.getElementById("pdfLabImgBox").innerHTML =
+    `<img src="/api/pdfs/render?company=${encodeURIComponent(doc.company)}&fiscal_year=${doc.fiscal_year}&page_num=${p}" alt="官方年报原页" />`;
+
+  const box = document.getElementById("pdfLabChunksBox");
+  box.innerHTML = `<div style="color:var(--text-muted);font-size:12.5px;">解析加载中…</div>`;
+  const r = await fetch(`/api/pdfs/chunks?company=${encodeURIComponent(doc.company)}&fiscal_year=${doc.fiscal_year}&page_num=${p}`);
+  const d = await r.json();
+  if (!d.chunks || !d.chunks.length) {
+    box.innerHTML = `<div class="chunk-entry" style="color:var(--text-muted)">本页无文本或表格切片。</div>`;
+    return;
+  }
+  box.innerHTML = d.chunks.map((c, idx) => `
+    <div class="chunk-entry">
+      <div class="chunk-meta">
+        <span>#${idx + 1} · ${escHtml(c.section)}</span>
+        <span class="chunk-kind">${c.chunk_type === "table" ? "Markdown Table" : "Narrative"}</span>
+      </div>
+      <div class="prose" style="font-size:13px;">${renderMarkdown(c.content.replace(/^【[^】]+】\s*/, ""))}</div>
+    </div>`).join("");
+}
+
+function setSandboxSql(sql) {
+  document.getElementById("sqlSandboxInput").value = sql;
+  runSqlSandbox();
+}
+
+async function runSqlSandbox() {
+  const sql = document.getElementById("sqlSandboxInput").value;
+  const statusEl = document.getElementById("sqlSandboxStatus");
+  const resWrap = document.getElementById("sqlSandboxResult");
+  const r = await fetch("/api/sql/execute", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ sql }),
+  });
+  const d = await r.json();
+  if (!d.success) {
+    statusEl.innerHTML = `<div class="status-banner err">${SVG.shield}<span>${d.guardrail_passed ? "SQL 执行报错" : "AST 只读安全护栏已拦截"}：${escHtml(d.error)}（${d.latency_ms}ms）</span></div>`;
+    resWrap.style.display = "none";
+    return;
+  }
+  statusEl.innerHTML = `<div class="status-banner ok">${SVG.check}<span>只读校验通过 · 返回 ${d.row_count} 行 · ${d.latency_ms}ms · <code class="mono">${escHtml(d.sql)}</code></span></div>`;
+  const th = d.columns.map(c => `<th>${escHtml(c)}</th>`).join("");
+  const trs = d.rows.map(row => `<tr>${d.columns.map(c => `<td>${escHtml(row[c] ?? "—")}</td>`).join("")}</tr>`).join("");
+  resWrap.innerHTML = `<table class="fin-table"><thead><tr>${th}</tr></thead><tbody>${trs}</tbody></table>`;
+  resWrap.style.display = "block";
+}
+
+// ==================== VIEW 4: EVAL LAB ====================
+
+async function loadEvalData() {
+  const [sumR, dsR] = await Promise.all([fetch("/api/eval/summary"), fetch("/api/eval/dataset")]);
+  state.evalSummary = await sumR.json();
+  state.evalDataset = (await dsR.json()).items || [];
+  renderEvalView();
+  renderEvalDatasetTable();
+}
+
+function renderEvalView() {
+  const rep = state.evalSummary;
+  if (!rep || !rep.summary) return;
+  const [r1, r2, r3] = rep.summary;
+
+  document.getElementById("evalMetaLine").textContent =
+    `${rep.generated_at} · ${rep.llm_mode} · 12 份官方年报 PDF + 24 条审计记录`;
+
+  document.getElementById("evalKpiGrid").innerHTML = `
+    <div class="kpi-tile">
+      <div class="kpi-label">Round 1 · 朴素纯向量</div>
+      <div class="kpi-num tabular">${r1.overall_accuracy_pct}%</div>
+      <div class="kpi-foot">${r1.passed} / ${r1.total_questions} · 文档类 ${r1.by_category.C_annual_report_rag.accuracy_pct}%</div>
+    </div>
+    <div class="kpi-tile">
+      <div class="kpi-label">Round 2 · 表格混合重排</div>
+      <div class="kpi-num tabular">${r2.overall_accuracy_pct}%</div>
+      <div class="kpi-foot">文档类跃升至 <span class="val-up">${r2.by_category.C_annual_report_rag.accuracy_pct}%</span></div>
+    </div>
+    <div class="kpi-tile">
+      <div class="kpi-label">Round 3 · LangGraph 双引擎</div>
+      <div class="kpi-num tabular val-up">${r3.overall_accuracy_pct}%</div>
+      <div class="kpi-foot">初版 85.0% → 归因优化 ${r3.passed}/${r3.total_questions}</div>
+    </div>
+    <div class="kpi-tile">
+      <div class="kpi-label">链路平均 / P95 延迟</div>
+      <div class="kpi-num tabular">${r3.avg_latency_ms} ms</div>
+      <div class="kpi-foot">P95 ${r3.p95_latency_ms} ms · 溯源率 ${r3.citation_rate_pct}%</div>
+    </div>`;
+
+  const cats = [
+    ["A_single_metric", "A: 单公司指标"],
+    ["B_compare_rank", "B: 对比排行"],
+    ["C_annual_report_rag", "C: 年报原文"],
+    ["D_hybrid_research", "D: 混合研报"],
+    ["E_safety_guardrail", "E: 安全护栏"],
+  ];
+  const W = 820, H = 248, padL = 44, padR = 20, padT = 24, padB = 38;
+  const chartH = H - padT - padB;
+  const groupW = (W - padL - padR) / cats.length;
+  const barW = 24, barGap = 12;
+  const totalGroupW = 3 * barW + 2 * barGap;
+
+  let svg = "";
+  [0, 25, 50, 75, 100].forEach(pct => {
+    const y = padT + chartH * (1 - pct / 100);
+    svg += `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="rgba(255,255,255,0.06)"/>`;
+    svg += `<text x="${padL - 8}" y="${y + 4}" text-anchor="end" font-size="10.5" fill="#71717a" font-family="JetBrains Mono, monospace">${pct}%</text>`;
+  });
+
+  const colors = ["#52525b", "#60a5fa", "#34d399"];
+  cats.forEach(([key, label], gi) => {
+    const gx = padL + gi * groupW + groupW / 2;
+    const startX = gx - totalGroupW / 2;
+    [r1, r2, r3].forEach((rd, ri) => {
+      const pct = rd.by_category[key]?.accuracy_pct || 0;
+      const h = (pct / 100) * chartH;
+      const x = startX + ri * (barW + barGap);
+      const y = padT + chartH - h;
+      svg += `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW}" height="${Math.max(2, h).toFixed(1)}" rx="4" fill="${colors[ri]}"><title>${label} Round ${ri + 1}: ${pct}%</title></rect>`;
+      if (pct > 0) {
+        svg += `<text x="${(x + barW / 2).toFixed(1)}" y="${(y - 6).toFixed(1)}" text-anchor="middle" font-size="10" font-family="JetBrains Mono, monospace" fill="#a1a1aa">${Math.round(pct)}%</text>`;
+      }
+    });
+    svg += `<text x="${gx.toFixed(1)}" y="${H - 12}" text-anchor="middle" font-size="11.5" fill="#d4d4d8">${label}</text>`;
+  });
+  document.getElementById("evalChartBox").innerHTML = `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;">${svg}</svg>`;
+}
+
+function renderEvalDatasetTable() {
+  const cat = document.getElementById("evalCatFilter").value;
+  const rows = state.evalDataset.filter(item => !cat || item.category === cat);
+  const trs = rows.map(item => `
+    <tr>
+      <td class="mono" style="color:var(--text-primary);font-weight:600;">${item.id}</td>
+      <td class="mono" style="color:var(--text-muted);font-size:11.5px;">${item.category}</td>
+      <td style="white-space:normal;min-width:340px;color:var(--text-prose);">${escHtml(item.query)}</td>
+      <td style="white-space:normal;font-size:12px;color:var(--text-muted);">${escHtml(item.expected_facts.map(g => g[0]).join(" / "))}</td>
+      <td><button class="ghost-btn" onclick="askPreset(${JSON.stringify(item.query).replace(/"/g, "&quot;")})">实测 →</button></td>
+    </tr>`).join("");
+  document.getElementById("evalDatasetTableWrap").innerHTML =
+    `<table class="fin-table"><thead><tr><th>ID</th><th>分类</th><th>考题内容</th><th>核验锚点</th><th>操作</th></tr></thead><tbody>${trs}</tbody></table>`;
+}
+
+// ==================== BOOTSTRAP ====================
+loadHealth();
+refreshMemory();

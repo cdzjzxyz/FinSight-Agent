@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "finsight-agent": {
+      "command": "python",
+      "args": ["-m", "mcp_server.server"],
+      "cwd": "${FINSIGHT_PROJECT_DIR}",
+      "env": {
+        "PYTHONPATH": "${FINSIGHT_PROJECT_DIR}"
+      }
+    }
+  }
+}

@@ -1,0 +1,355 @@
+"""
+FinSight-Agent FastAPI Application.
+
+Endpoints:
+- GET  /                    : Built-in interactive Financial Research SSE Console
+- GET  /api/health          : Service health, DB/Redis/Chroma/LLM mode diagnostics
+- GET  /api/companies       : Covered A-share companies and 2022-2025 metrics
+- POST /api/chat            : Full structured LangGraph Agent response
+- POST /api/chat/stream     : True SSE streaming (plan -> trace -> sql -> citations -> token -> done)
+- GET  /api/memory/{user_id}: List persistent Mem0-inspired user preferences
+- POST /api/memory/{user_id}: Upsert a user preference fact
+- DELETE /api/memory/{user_id}/{fact_id}: Delete a memory fact
+- GET  /api/eval/summary    : Latest 60-question 3-round benchmark report
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import time
+from functools import lru_cache
+from pathlib import Path
+from typing import Any, AsyncGenerator, Literal
+
+from fastapi import FastAPI, HTTPException, Query
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, Response, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from app.agent.graph import FinSightAgentOrchestrator
+from app.config import BASE_DIR, get_settings
+from app.llm.client import LLMClient
+from app.schemas import ChatRequest, ChatResponse
+
+app = FastAPI(
+    title="FinSight-Agent API",
+    description="A股财报深度解析与多 Agent 智能投研服务（LangGraph + Read-Only Text-to-SQL + Hybrid RAG + MCP）",
+    version="1.0.0",
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=False,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+STATIC_DIR = Path(__file__).resolve().parent / "static"
+STATIC_INDEX = STATIC_DIR / "index.html"
+LATEST_BENCHMARK = BASE_DIR / "eval" / "results" / "latest_benchmark.json"
+
+app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+
+
+@lru_cache(maxsize=1)
+def get_orchestrator() -> FinSightAgentOrchestrator:
+    orch = FinSightAgentOrchestrator()
+    orch.retriever.ensure_ready()
+    return orch
+
+
+class MemoryUpsertRequest(BaseModel):
+    category: Literal["watchlist", "metric_preference", "risk_profile", "general"] = "general"
+    content: str = Field(..., min_length=2, max_length=300)
+    slot_key: str | None = None
+
+
+class SQLSandboxRequest(BaseModel):
+    sql: str = Field(..., min_length=1, max_length=2000)
+
+
+class LLMConfigRequest(BaseModel):
+    api_key: str = Field(default="")
+    base_url: str = Field(default="https://api.deepseek.com")
+    model: str = Field(default="deepseek-chat")
+
+
+def _sse_event(event: str, data: Any) -> str:
+    payload = json.dumps(data, ensure_ascii=False)
+    return f"event: {event}\ndata: {payload}\n\n"
+
+
+@app.get("/", include_in_schema=False)
+def serve_console():
+    if STATIC_INDEX.exists():
+        return FileResponse(STATIC_INDEX)
+    return {"service": "FinSight-Agent", "docs": "/docs"}
+
+
+@app.get("/api/health")
+def health() -> dict[str, Any]:
+    settings = get_settings()
+    orch = get_orchestrator()
+    db_check = orch.sql_engine.executor.execute_readonly(
+        "SELECT COUNT(*) AS cnt FROM financial_annual_metrics LIMIT 1"
+    )
+    return {
+        "status": "ok" if db_check.success else "degraded",
+        "llm_mode": "live_llm" if orch.llm.is_live else "grounded_local",
+        "llm_model": settings.llm_model if orch.llm.is_live else "grounded-local-engine",
+        "database_dialect": orch.sql_engine.executor.engine.dialect.name,
+        "financial_rows": db_check.rows[0]["cnt"] if db_check.success and db_check.rows else 0,
+        "rag_chunks_v2": len(orch.retriever._v2_chunks),
+        "embedding_backend": orch.retriever.embedder_v2.backend_name,
+        "session_cache_backend": orch.session_store.backend,
+    }
+
+
+@app.get("/api/companies")
+def list_companies() -> dict[str, Any]:
+    orch = get_orchestrator()
+    comp_res = orch.sql_engine.executor.execute_readonly(
+        "SELECT stock_code, company_name, full_name, exchange, industry, headquarters "
+        "FROM companies ORDER BY stock_code LIMIT 20"
+    )
+    met_res = orch.sql_engine.executor.execute_readonly(
+        "SELECT stock_code, company_name, fiscal_year, revenue_yi, revenue_yoy_pct, "
+        "net_profit_yi, net_profit_yoy_pct, gross_margin_pct, roe_pct, rd_expense_yi, "
+        "rd_ratio_pct, operating_cashflow_yi, debt_ratio_pct "
+        "FROM financial_annual_metrics ORDER BY stock_code, fiscal_year LIMIT 50"
+    )
+    return {
+        "companies": comp_res.rows,
+        "metrics": met_res.rows,
+    }
+
+
+@app.post("/api/chat", response_model=ChatResponse)
+def chat(req: ChatRequest) -> ChatResponse:
+    orch = get_orchestrator()
+    return orch.run(req)
+
+
+@app.post("/api/chat/stream")
+async def chat_stream(req: ChatRequest) -> StreamingResponse:
+    orch = get_orchestrator()
+
+    async def event_generator() -> AsyncGenerator[str, None]:
+        t0 = time.perf_counter()
+        yield _sse_event("status", {"stage": "running", "message": "正在执行记忆召回与任务规划..."})
+
+        # Run LangGraph orchestration in worker thread so FastAPI event loop stays responsive
+        resp: ChatResponse = await asyncio.to_thread(orch.run, req)
+
+        if resp.plan is not None:
+            yield _sse_event("plan", resp.plan.model_dump())
+
+        for trace in resp.traces:
+            yield _sse_event("trace", trace.model_dump())
+
+        if resp.sql_result is not None:
+            yield _sse_event("sql", resp.sql_result.model_dump())
+
+        if resp.citations:
+            yield _sse_event("citations", [c.model_dump() for c in resp.citations])
+
+        # Stream answer tokens smoothly for low-TTFT UX
+        text = resp.answer
+        chunk_size = 24
+        first_token_sent = False
+        ttft_ms = 0.0
+        for i in range(0, len(text), chunk_size):
+            piece = text[i : i + chunk_size]
+            if not first_token_sent:
+                ttft_ms = round((time.perf_counter() - t0) * 1000, 2)
+                first_token_sent = True
+            yield _sse_event("token", {"delta": piece})
+            await asyncio.sleep(0.008)
+
+        yield _sse_event(
+            "done",
+            {
+                "intent": resp.intent,
+                "cache_hit": resp.cache_hit,
+                "llm_mode": resp.llm_mode,
+                "steps_used": resp.steps_used,
+                "ttft_ms": ttft_ms or resp.ttft_ms,
+                "total_latency_ms": round((time.perf_counter() - t0) * 1000, 2),
+                "total_prompt_tokens": resp.total_prompt_tokens,
+                "total_completion_tokens": resp.total_completion_tokens,
+                "recalled_memories": [m.model_dump() for m in resp.recalled_memories],
+            },
+        )
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
+@app.get("/api/memory/{user_id}")
+def get_memory(user_id: str) -> dict[str, Any]:
+    orch = get_orchestrator()
+    facts = [f.model_dump() for f in orch.memory_store.list_facts(user_id)]
+    return {"user_id": user_id, "facts": facts}
+
+
+@app.post("/api/memory/{user_id}")
+def upsert_memory(user_id: str, body: MemoryUpsertRequest) -> dict[str, Any]:
+    orch = get_orchestrator()
+    fact = orch.memory_store.upsert_fact(
+        user_id=user_id,
+        category=body.category,
+        content=body.content,
+        slot_key=body.slot_key,
+    )
+    return {"status": "ok", "fact": fact.model_dump()}
+
+
+@app.delete("/api/memory/{user_id}/{fact_id}")
+def delete_memory(user_id: str, fact_id: str) -> dict[str, Any]:
+    orch = get_orchestrator()
+    deleted = orch.memory_store.delete_fact(user_id, fact_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Memory fact not found")
+    return {"status": "deleted", "fact_id": fact_id}
+
+
+@app.get("/api/eval/summary")
+def eval_summary() -> dict[str, Any]:
+    if not LATEST_BENCHMARK.exists():
+        return {"status": "not_run", "message": "Run `python -m eval.run_eval` to generate 60-question benchmark."}
+    return json.loads(LATEST_BENCHMARK.read_text(encoding="utf-8"))
+
+
+@app.get("/api/eval/dataset")
+def eval_dataset() -> dict[str, Any]:
+    ds_path = BASE_DIR / "eval" / "eval_dataset_60.json"
+    if not ds_path.exists():
+        return {"items": []}
+    return {"items": json.loads(ds_path.read_text(encoding="utf-8"))}
+
+
+@app.post("/api/sql/execute")
+def execute_sql_sandbox(body: SQLSandboxRequest) -> dict[str, Any]:
+    """Interactive Read-Only SQL AST Guardrail Sandbox endpoint."""
+    orch = get_orchestrator()
+    res = orch.sql_engine.executor.execute_readonly(body.sql)
+    return res.model_dump()
+
+
+@app.post("/api/settings/llm")
+def update_llm_runtime(body: LLMConfigRequest) -> dict[str, Any]:
+    """Configure OpenAI-compatible Live LLM at runtime without restarting the server."""
+    settings = get_settings()
+    settings.llm_api_key = body.api_key.strip()
+    if body.base_url.strip():
+        settings.llm_base_url = body.base_url.strip()
+    if body.model.strip():
+        settings.llm_model = body.model.strip()
+    orch = get_orchestrator()
+    new_client = LLMClient(settings)
+    orch.llm = new_client
+    orch.sql_engine.llm = new_client
+    return {
+        "status": "ok",
+        "llm_mode": "live_llm" if new_client.is_live else "grounded_local",
+        "llm_model": settings.llm_model if new_client.is_live else "grounded-local-engine",
+        "llm_base_url": settings.llm_base_url,
+    }
+
+
+@app.get("/api/pdfs")
+def list_pdfs() -> dict[str, Any]:
+    """List official CNINFO annual report PDFs with page counts and parsed chunk counts."""
+    import fitz  # pymupdf
+
+    settings = get_settings()
+    orch = get_orchestrator()
+    pdf_dir = Path(settings.pdf_dir)
+    manifest_path = BASE_DIR / "data" / "corpus_manifest.json"
+    manifest_map: dict[str, dict[str, Any]] = {}
+    if manifest_path.exists():
+        for item in json.loads(manifest_path.read_text(encoding="utf-8")).get("pdfs", []):
+            manifest_map[item["file_name"]] = item
+
+    docs: list[dict[str, Any]] = []
+    for pdf_path in sorted(pdf_dir.glob("*.pdf")):
+        meta = manifest_map.get(pdf_path.name, {})
+        parts = pdf_path.stem.split("_")
+        stock_code = meta.get("stock_code") or (parts[0] if len(parts) >= 3 else "000000")
+        company = meta.get("company_name") or (parts[1] if len(parts) >= 3 else pdf_path.stem)
+        fiscal_year = int(meta.get("fiscal_year") or (parts[2][:4] if len(parts) >= 3 else 2025))
+        with fitz.open(pdf_path) as doc:
+            page_count = len(doc)
+        doc_chunks = [c for c in orch.retriever._v2_chunks if c.source_file == pdf_path.name]
+        docs.append(
+            {
+                "file_name": pdf_path.name,
+                "stock_code": stock_code,
+                "company": company,
+                "fiscal_year": fiscal_year,
+                "page_count": page_count,
+                "size_kb": round(pdf_path.stat().st_size / 1024, 1),
+                "total_chunks": len(doc_chunks),
+                "table_chunks": sum(1 for c in doc_chunks if c.chunk_type == "table"),
+                "source_url": meta.get("source_url", ""),
+            }
+        )
+    return {"pdfs": docs}
+
+
+@app.get("/api/pdfs/chunks")
+def get_pdf_page_chunks(
+    company: str = Query(...),
+    fiscal_year: int = Query(...),
+    page_num: int = Query(..., ge=1),
+) -> dict[str, Any]:
+    """Return all pdfplumber-parsed Markdown/text chunks for a specific official PDF page."""
+    orch = get_orchestrator()
+    matched = [
+        c.model_dump()
+        for c in orch.retriever._v2_chunks
+        if c.company == company and c.fiscal_year == fiscal_year and c.page_num == page_num
+    ]
+    return {"company": company, "fiscal_year": fiscal_year, "page_num": page_num, "chunks": matched}
+
+
+@app.get("/api/pdfs/render")
+def render_pdf_page_png(
+    company: str = Query(...),
+    fiscal_year: int = Query(...),
+    page_num: int = Query(..., ge=1),
+) -> Response:
+    """Render an exact official CNINFO annual report PDF page as a crisp PNG for visual citation verification."""
+    import fitz  # pymupdf
+
+    settings = get_settings()
+    pdf_dir = Path(settings.pdf_dir)
+    target_pdf: Path | None = None
+    for p in pdf_dir.glob("*.pdf"):
+        if company in p.name and str(fiscal_year) in p.name:
+            target_pdf = p
+            break
+    if target_pdf is None:
+        raise HTTPException(status_code=404, detail=f"PDF not found for {company} {fiscal_year}")
+
+    with fitz.open(target_pdf) as doc:
+        if page_num < 1 or page_num > len(doc):
+            raise HTTPException(status_code=400, detail=f"Page {page_num} out of range (1..{len(doc)})")
+        page = doc[page_num - 1]
+        pix = page.get_pixmap(matrix=fitz.Matrix(1.6, 1.6), alpha=False)
+        img_bytes = pix.tobytes("png")
+    return Response(
+        content=img_bytes,
+        media_type="image/png",
+        headers={"Cache-Control": "public, max-age=3600"},
+    )

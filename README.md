@@ -5,6 +5,14 @@
 
 ---
 
+## 界面预览
+
+![FinSight-Agent 智能投研工作台](docs/screenshots/finsight-workbench.png)
+
+> Obsidian Minimal 极简暗色工作台：展示 LangGraph 双引擎并行执行（只读 SQL 财务表 + 年报页码溯源 `[科大讯飞 2025年报 P2]`）与 SSE 流式透视。
+
+---
+
 ## 一、核心架构（借鉴 DeerFlow + Vibe-Trading 工程范式）
 
 ```mermaid

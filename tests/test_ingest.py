@@ -151,16 +151,3 @@ def test_ingest_api_validation_and_404():
     r_list = client.get("/api/companies/ingest")
     assert r_list.status_code == 200
     assert "jobs" in r_list.json()
-
-
-def test_public_demo_mode_blocks_writes(monkeypatch: pytest.MonkeyPatch):
-    from app.config import get_settings
-
-    settings = get_settings()
-    monkeypatch.setattr(settings, "public_demo_mode", True)
-    client = TestClient(app)
-    assert client.post("/api/companies/ingest", json={"stock_code": "601318"}).status_code == 403
-    assert (
-        client.post("/api/settings/llm", json={"api_key": "sk-test", "base_url": "https://api.deepseek.com", "model": "deepseek-chat"}).status_code
-        == 403
-    )

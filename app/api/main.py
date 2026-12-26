@@ -128,6 +128,7 @@ def health() -> dict[str, Any]:
         "rag_chunks_v2": len(orch.retriever._v2_chunks),
         "embedding_backend": orch.retriever.embedder_v2.backend_name,
         "session_cache_backend": orch.session_store.backend,
+        "public_demo_mode": settings.public_demo_mode,
     }
 
 
@@ -153,6 +154,11 @@ def list_companies() -> dict[str, Any]:
 @app.post("/api/companies/ingest", status_code=202)
 def ingest_company(body: CompanyIngestRequest) -> dict[str, Any]:
     """Queue asynchronous CNINFO PDF + AkShare metrics ingestion for any A-share stock."""
+    if get_settings().public_demo_mode:
+        raise HTTPException(
+            status_code=403,
+            detail="公网 Demo 为只读保护模式，已禁用动态入库；请克隆仓库在本地体验完整拉取功能。",
+        )
     mgr = get_ingest_manager()
     try:
         job = mgr.submit(body.stock_code, years=body.years, run_async=True)
@@ -299,6 +305,11 @@ def execute_sql_sandbox(body: SQLSandboxRequest) -> dict[str, Any]:
 def update_llm_runtime(body: LLMConfigRequest) -> dict[str, Any]:
     """Configure OpenAI-compatible Live LLM at runtime without restarting the server."""
     settings = get_settings()
+    if settings.public_demo_mode:
+        raise HTTPException(
+            status_code=403,
+            detail="公网 Demo 为只读保护模式，已禁用在线修改全局 LLM 配置。",
+        )
     settings.llm_api_key = body.api_key.strip()
     if body.base_url.strip():
         settings.llm_base_url = body.base_url.strip()

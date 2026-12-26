@@ -1,0 +1,20 @@
+# Render Blueprint: Free-tier single-container Docker deployment for FinSight-Agent
+services:
+  - type: web
+    name: finsight-agent-demo
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
+    envVars:
+      - key: PUBLIC_DEMO_MODE
+        value: "true"
+      - key: PYTHON_VERSION
+        value: "3.11"
+      # 可选：在 Render 控制台填入自己的 Key 开启在线 LLM；不填则自动运行零成本本地证据引擎
+      - key: LLM_API_KEY
+        sync: false
+      - key: LLM_BASE_URL
+        value: "https://api.deepseek.com"
+      - key: LLM_MODEL
+        value: "deepseek-chat"

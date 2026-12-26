@@ -43,6 +43,7 @@ class Settings(BaseSettings):
     max_sql_retries: int = 2
     sql_row_limit: int = 50
     rag_top_k: int = 5
+    public_demo_mode: bool = False
 
     @property
     def has_live_llm(self) -> bool:

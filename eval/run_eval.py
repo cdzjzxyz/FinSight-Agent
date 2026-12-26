@@ -24,12 +24,23 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from pydantic import BaseModel, Field
+
 from app.agent.graph import FinSightAgentOrchestrator
 from app.config import BASE_DIR
 from app.schemas import ChatRequest
 
 DATASET_PATH = BASE_DIR / "eval" / "eval_dataset_60.json"
+BLIND_DATASET_PATH = BASE_DIR / "eval" / "eval_blind_30.json"
 RESULT_PATH = BASE_DIR / "eval" / "results" / "latest_benchmark.json"
+BLIND_RESULT_PATH = BASE_DIR / "eval" / "results" / "blind_benchmark.json"
+
+
+class FaithfulnessVerdict(BaseModel):
+    supported: bool = Field(..., description="回答中的所有核心数字与事实主张是否均有检索/SQL证据支撑")
+    score: float = Field(..., ge=0.0, le=1.0, description="证据忠实度得分 0.0~1.0")
+    unsupported_claims: list[str] = Field(default_factory=list, description="未被证据支撑的数值或事实表述")
+    reason: str = Field(default="", description="一句话简评")
 
 ROUNDS = [
     ("v1_pure_vector", "pure_vector", "Round 1: 朴素切片 + 纯向量检索"),
@@ -92,40 +103,100 @@ def _classify_bad_case(item: dict[str, Any], round_key: str, fact_ok: bool, cit_
     return f"dual_engine_miss:missing={','.join(missing)}"
 
 
-def run_benchmark(workers: int = 1) -> dict[str, Any]:
-    dataset = json.loads(DATASET_PATH.read_text(encoding="utf-8"))
+def _judge_faithfulness(orch: FinSightAgentOrchestrator, query: str, answer: str, resp: Any) -> FaithfulnessVerdict | None:
+    """Use LLM-as-a-Judge to verify whether prose claims match actual retrieved SQL/RAG evidence."""
+    if not orch.llm.is_live:
+        return None
+    evidence_blocks: list[str] = []
+    if resp.sql_result and resp.sql_result.success:
+        evidence_blocks.append(
+            "[SQL 查询与数据库返回（表 financial_annual_metrics 覆盖贵州茅台、宁德时代、比亚迪、美的集团、科大讯飞、恒瑞医药 2022–2025 年报；其中 net_profit_yi/net_profit_yoy_pct 为归母净利润口径）]\n"
+            f"SQL: {resp.sql_result.sql}\n"
+            f"Rows (count={resp.sql_result.row_count}): {json.dumps(resp.sql_result.rows[:25], ensure_ascii=False)}"
+        )
+    page_chunk_map: dict[tuple[str, int | None, int | None], list[str]] = {}
+    for ch in orch.retriever._v2_chunks:
+        key = (ch.company, ch.fiscal_year, ch.page_num)
+        page_chunk_map.setdefault(key, []).append(ch.content)
+    seen_pages: set[tuple[str, int | None, int | None]] = set()
+    for idx, cit in enumerate(resp.citations, 1):
+        if cit.source_type == "annual_report":
+            key = (cit.company, cit.fiscal_year, cit.page_num)
+            if key in seen_pages:
+                continue
+            seen_pages.add(key)
+            full_texts = page_chunk_map.get(key)
+            body = "\n---\n".join(full_texts) if full_texts else cit.excerpt
+            evidence_blocks.append(f"[年报证据{idx} {cit.label}]\n{body[:2600]}")
+    if not evidence_blocks:
+        evidence_blocks.append("(无检索/SQL 证据上下文)")
+    prompt = (
+        f"问题：{query}\n\n"
+        f"检索与SQL证据：\n" + "\n\n".join(evidence_blocks) + "\n\n"
+        f"系统回答：\n{answer[:2500]}\n\n"
+        "请逐项核对「系统回答」中的关键财务数值、公司实体、年代、页码结论，是否全部能在「检索与SQL证据」中找到依据（常规四则运算差值/求和若基于证据内数字算得可算作支撑；若包含证据中完全不存在的事实或额外编造数据则 supported=false 并列出 unsupported_claims）。"
+    )
+    try:
+        verdict, _, _ = orch.llm.chat_structured(
+            [
+                {"role": "system", "content": "你是严谨的金融问答忠实度（Faithfulness）审计裁判，只根据证据判断事实是否被支撑。"},
+                {"role": "user", "content": prompt},
+            ],
+            FaithfulnessVerdict,
+            max_retries=1,
+        )
+        return verdict
+    except Exception as exc:
+        return FaithfulnessVerdict(supported=False, score=0.0, unsupported_claims=[f"judge_error:{exc}"], reason="裁判调用失败")
+
+
+def run_benchmark(
+    workers: int = 1,
+    suite: str = "regression",
+    check_faithfulness: bool = False,
+) -> dict[str, Any]:
+    dataset_path = BLIND_DATASET_PATH if suite == "blind" else DATASET_PATH
+    result_path = BLIND_RESULT_PATH if suite == "blind" else RESULT_PATH
+    dataset = json.loads(dataset_path.read_text(encoding="utf-8"))
     orch = FinSightAgentOrchestrator()
     orch.retriever.ensure_ready()
 
+    rounds_to_run = [ROUNDS[-1]] if suite == "blind" else ROUNDS
     summary_rows: list[dict[str, Any]] = []
     round_details: dict[str, Any] = {}
 
-    for round_key, mode, label in ROUNDS:
+    for round_key, mode, label in rounds_to_run:
         t_round = time.perf_counter()
-        print(f"\n>>> Starting {label} ({len(dataset)} questions, workers={workers})...", flush=True)
+        print(f"\n>>> Starting {label} [{suite}] ({len(dataset)} questions, workers={workers})...", flush=True)
         passed = 0
         fact_passed = 0
         cit_passed = 0
+        faith_scores: list[float] = []
+        faith_supported = 0
         latencies: list[float] = []
         ttfts: list[float] = []
         cat_stats: dict[str, dict[str, int]] = defaultdict(lambda: {"total": 0, "pass": 0, "fact_pass": 0})
         bad_cases: list[dict[str, Any]] = []
 
-        def _eval_one(item: dict[str, Any]) -> tuple[dict[str, Any], Any]:
+        def _eval_one(item: dict[str, Any]) -> tuple[dict[str, Any], Any, FaithfulnessVerdict | None]:
             req = ChatRequest(
                 query=item["query"],
-                session_id=f"eval-{round_key}-{item['id']}",
+                session_id=f"eval-{suite}-{round_key}-{item['id']}",
                 user_id="eval-runner",
                 mode=mode,  # type: ignore[arg-type]
                 use_cache=False,
             )
-            return item, orch.run(req)
+            resp = orch.run(req)
+            verdict: FaithfulnessVerdict | None = None
+            if check_faithfulness and round_key == "v3_langgraph_dual_engine" and not item.get("require_refusal"):
+                verdict = _judge_faithfulness(orch, item["query"], resp.answer, resp)
+            return item, resp, verdict
 
-        results_ordered: list[tuple[dict[str, Any], Any]] = []
+        results_ordered: list[tuple[dict[str, Any], Any, FaithfulnessVerdict | None]] = []
         if workers > 1:
             with ThreadPoolExecutor(max_workers=workers) as pool:
                 fut_map = {pool.submit(_eval_one, item): idx for idx, item in enumerate(dataset)}
-                buf: dict[int, tuple[dict[str, Any], Any]] = {}
+                buf: dict[int, tuple[dict[str, Any], Any, FaithfulnessVerdict | None]] = {}
                 done_cnt = 0
                 for fut in as_completed(fut_map):
                     idx = fut_map[fut]
@@ -140,7 +211,7 @@ def run_benchmark(workers: int = 1) -> dict[str, Any]:
                 if done_cnt % 15 == 0 or done_cnt == len(dataset):
                     print(f"    [{round_key}] {done_cnt}/{len(dataset)} done ({time.perf_counter() - t_round:.1f}s)", flush=True)
 
-        for item, resp in results_ordered:
+        for item, resp, verdict in results_ordered:
             latencies.append(resp.total_latency_ms)
             ttfts.append(resp.ttft_ms)
 
@@ -154,6 +225,10 @@ def run_benchmark(workers: int = 1) -> dict[str, Any]:
                     expected_companies=item["expected_companies"],
                 )
             is_pass = fact_ok and cit_ok
+            if verdict is not None:
+                faith_scores.append(verdict.score)
+                if verdict.supported:
+                    faith_supported += 1
 
             cat = item["category"]
             cat_stats[cat]["total"] += 1
@@ -176,6 +251,7 @@ def run_benchmark(workers: int = 1) -> dict[str, Any]:
                         "citation_ok": cit_ok,
                         "missing_facts": missing,
                         "attribution": _classify_bad_case(item, round_key, fact_ok, cit_ok, missing),
+                        "faithfulness": verdict.model_dump() if verdict else None,
                     }
                 )
 
@@ -189,6 +265,7 @@ def run_benchmark(workers: int = 1) -> dict[str, Any]:
             "passed": passed,
             "overall_accuracy_pct": round(passed / n * 100, 2),
             "fact_accuracy_pct": round(fact_passed / n * 100, 2),
+            "citation_attach_rate_pct": round(cit_passed / n * 100, 2),
             "citation_rate_pct": round(cit_passed / n * 100, 2),
             "avg_latency_ms": round(statistics.mean(latencies), 2),
             "p95_latency_ms": round(p95_lat, 2),
@@ -203,15 +280,30 @@ def run_benchmark(workers: int = 1) -> dict[str, Any]:
                 for k, v in sorted(cat_stats.items())
             },
         }
+        if faith_scores:
+            row["faithfulness_evaluated"] = len(faith_scores)
+            row["faithfulness_supported"] = faith_supported
+            row["faithfulness_rate_pct"] = round(faith_supported / len(faith_scores) * 100, 2)
+            row["faithfulness_avg_score"] = round(statistics.mean(faith_scores), 3)
         summary_rows.append(row)
         round_details[round_key] = {
             "summary": row,
             "bad_case_count": len(bad_cases),
             "bad_cases": bad_cases,
+            "faithfulness_failures": [
+                {
+                    "id": item["id"],
+                    "query": item["query"],
+                    "verdict": verdict.model_dump(),
+                }
+                for item, _, verdict in results_ordered
+                if verdict is not None and not verdict.supported
+            ],
         }
 
     report = {
         "generated_at": datetime.now().isoformat(timespec="seconds"),
+        "suite": suite,
         "llm_mode": "live_llm" if orch.llm.is_live else "grounded_local",
         "dataset_size": len(dataset),
         "corpus": {
@@ -223,22 +315,30 @@ def run_benchmark(workers: int = 1) -> dict[str, Any]:
         "summary": summary_rows,
         "details": round_details,
     }
-    RESULT_PATH.parent.mkdir(parents=True, exist_ok=True)
-    RESULT_PATH.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+    result_path.parent.mkdir(parents=True, exist_ok=True)
+    result_path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     return report
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="FinSight-Agent 60-Question 3-Round Benchmark")
+    parser = argparse.ArgumentParser(description="FinSight-Agent Regression & Blind Benchmark Runner")
     parser.add_argument("--workers", type=int, default=6, help="Concurrent evaluation workers (default: 6)")
+    parser.add_argument("--suite", choices=["regression", "blind"], default="regression", help="Which dataset to run")
+    parser.add_argument("--faithfulness", action="store_true", help="Enable LLM-as-a-Judge faithfulness audit on Round 3")
     args = parser.parse_args()
-    report = run_benchmark(workers=max(1, args.workers))
-    print("\n================ FinSight-Agent 60-Question 3-Round Benchmark ================")
+    out_path = BLIND_RESULT_PATH if args.suite == "blind" else RESULT_PATH
+    report = run_benchmark(
+        workers=max(1, args.workers),
+        suite=args.suite,
+        check_faithfulness=args.faithfulness or args.suite == "blind",
+    )
+    print(f"\n================ FinSight-Agent [{args.suite}] Benchmark ================")
     print(f"Mode: {report['llm_mode']} | Dataset: {report['dataset_size']} questions | PDFs: 12 real CNINFO reports\n")
     for row in report["summary"]:
+        faith_str = f" | Faithfulness={row['faithfulness_rate_pct']}%({row['faithfulness_supported']}/{row['faithfulness_evaluated']})" if "faithfulness_rate_pct" in row else ""
         print(
             f"[{row['round']}] Acc={row['overall_accuracy_pct']}% ({row['passed']}/{row['total_questions']}) | "
-            f"Fact={row['fact_accuracy_pct']}% | Cit={row['citation_rate_pct']}% | "
+            f"Fact={row['fact_accuracy_pct']}% | CitAttach={row['citation_attach_rate_pct']}%{faith_str} | "
             f"AvgLat={row['avg_latency_ms']}ms | P95={row['p95_latency_ms']}ms | TTFT={row['avg_ttft_ms']}ms"
         )
         cats = " | ".join(f"{k}:{v['pass']}/{v['total']}({v['accuracy_pct']}%)" for k, v in row["by_category"].items())
@@ -246,9 +346,14 @@ def main() -> None:
     v3_bad = report["details"]["v3_langgraph_dual_engine"]["bad_cases"]
     if v3_bad:
         print(f"\nRound 3 Bad Cases ({len(v3_bad)}):")
-        for bc in v3_bad[:10]:
+        for bc in v3_bad[:15]:
             print(f"  - {bc['id']} ({bc['category']}): {bc['attribution']} | {bc['query']}")
-    print(f"\nSaved full benchmark report to: {RESULT_PATH}")
+    v3_faith_bad = report["details"]["v3_langgraph_dual_engine"].get("faithfulness_failures", [])
+    if v3_faith_bad:
+        print(f"\nFaithfulness Unsupported Cases ({len(v3_faith_bad)}):")
+        for fb in v3_faith_bad[:10]:
+            print(f"  - {fb['id']}: {fb['verdict']['reason']} | claims={fb['verdict']['unsupported_claims']}")
+    print(f"\nSaved full benchmark report to: {out_path}")
 
 
 if __name__ == "__main__":

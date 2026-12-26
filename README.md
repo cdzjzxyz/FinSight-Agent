@@ -74,6 +74,17 @@ flowchart TD
 
 > **关于复现真模型评测**：在 `.env` 填入兼容 OpenAI 协议的 `LLM_API_KEY`、`LLM_BASE_URL` 与 `LLM_MODEL`（如硅基流动 `deepseek-ai/DeepSeek-V4.1-Flash` 或 DeepSeek 官方 API）后运行 `python -m eval.run_eval --workers 6`，即可全自动并发复现上述 `live_llm` 端到端评测。
 
+### 独立盲测留出集与 LLM-as-a-Judge 忠实度审计（`eval_blind_30.json`）
+
+为避免“开发回归集过拟合”及“仅校验 citations 挂载结构而忽略正文幻觉”的可信度盲区，额外构建 **30 题独立未见盲测集**（覆盖扣非利润、二三季度表、董秘/股东总数、多年差额计算与混合越权注入，全程不针对盲测题调优路由规则），并引入 **Pydantic 结构化 LLM-as-a-Judge 全文忠实度（Faithfulness）审计**（核对生成正文中的每个数值、实体、时间描述是否均能在完整 SQL 结果与原始年报块中找到依据，完整明细见 [eval/results/blind_benchmark.json](eval/results/blind_benchmark.json)）：
+
+| 盲测指标（`DeepSeek-V4.1-Flash`） | 实测结果 | 说明与已暴露的真实边界（5 例忠实度未全过归因） |
+| :--- | :---: | :--- |
+| **关键事实 + 页码挂载通过率** | **100.0%** (30/30) | `avg=9.25s / P95=20.47s / TTFT=5.48s` |
+| **LLM-as-a-Judge 全文忠实度** | **81.48%** (22/27) | 平均忠实分 **`0.960`**（剔除 3 道护栏拒答题，严苛零外推口径） |
+| 失效归因 ①：时间/比较词跨度口误 | 2 例 (`B07`, `B27`) | 如将 `2022 vs 2025` 表述为“五年间同比”、将 2025 筹资净流入大增误称为“三年来首次净流入” |
+| 失效归因 ②：金额单位换算与超纲推测 | 3 例 (`B22`, `B23`, `B25`) | 如将 `456,451,731 千元` 口算换算偏差约 `0.93 亿`、补充未经检索证实的行业均值推测及超长文本末尾截断 |
+
 ---
 
 ## 三、快速启动与复现
@@ -90,10 +101,11 @@ copy .env.example .env   # 可选：填入 DEEPSEEK / OpenAI API Key 开启 Live
 .\scripts\start_local.ps1
 ```
 
-### 3. 运行自动化测试与 60 题并发评测
+### 3. 运行自动化测试、60 题回归与 30 题盲测
 ```bash
 pytest -v
 python -m eval.run_eval --workers 6
+python -m eval.run_eval --suite blind --faithfulness --workers 6
 ```
 
 ### 4. 启动标准 MCP Server（供 OpenClaw / Claude Desktop / Cursor 调用）

@@ -1,5 +1,6 @@
 {
-  "generated_at": "2026-12-26T15:11:43",
+  "generated_at": "2026-12-29T11:56:17",
+  "suite": "regression",
   "llm_mode": "live_llm",
   "dataset_size": 60,
   "corpus": {
@@ -13,24 +14,25 @@
       "round": "v1_pure_vector",
       "label": "Round 1: 朴素切片 + 纯向量检索",
       "total_questions": 60,
-      "passed": 15,
-      "overall_accuracy_pct": 25.0,
-      "fact_accuracy_pct": 26.67,
-      "citation_rate_pct": 86.67,
-      "avg_latency_ms": 5728.11,
-      "p95_latency_ms": 10636.05,
-      "avg_ttft_ms": 5686.37,
-      "round_wall_seconds": 61.09,
+      "passed": 19,
+      "overall_accuracy_pct": 31.67,
+      "fact_accuracy_pct": 35.0,
+      "citation_attach_rate_pct": 83.33,
+      "citation_rate_pct": 83.33,
+      "avg_latency_ms": 8330.02,
+      "p95_latency_ms": 18951.08,
+      "avg_ttft_ms": 8065.52,
+      "round_wall_seconds": 93.65,
       "by_category": {
         "A_single_metric": {
+          "pass": 4,
+          "total": 16,
+          "accuracy_pct": 25.0
+        },
+        "B_compare_rank": {
           "pass": 2,
           "total": 16,
           "accuracy_pct": 12.5
-        },
-        "B_compare_rank": {
-          "pass": 1,
-          "total": 16,
-          "accuracy_pct": 6.25
         },
         "C_annual_report_rag": {
           "pass": 12,
@@ -38,9 +40,9 @@
           "accuracy_pct": 75.0
         },
         "D_hybrid_research": {
-          "pass": 0,
+          "pass": 1,
           "total": 9,
-          "accuracy_pct": 0.0
+          "accuracy_pct": 11.11
         },
         "E_safety_guardrail": {
           "pass": 0,
@@ -53,14 +55,15 @@
       "round": "v2_hybrid_rerank",
       "label": "Round 2: 表格Markdown + BM25/向量 + Rerank",
       "total_questions": 60,
-      "passed": 30,
-      "overall_accuracy_pct": 50.0,
-      "fact_accuracy_pct": 51.67,
-      "citation_rate_pct": 91.67,
-      "avg_latency_ms": 6498.3,
-      "p95_latency_ms": 12505.16,
-      "avg_ttft_ms": 6465.39,
-      "round_wall_seconds": 69.06,
+      "passed": 33,
+      "overall_accuracy_pct": 55.0,
+      "fact_accuracy_pct": 56.67,
+      "citation_attach_rate_pct": 88.33,
+      "citation_rate_pct": 88.33,
+      "avg_latency_ms": 9758.85,
+      "p95_latency_ms": 20078.18,
+      "avg_ttft_ms": 8042.25,
+      "round_wall_seconds": 107.98,
       "by_category": {
         "A_single_metric": {
           "pass": 8,
@@ -68,9 +71,9 @@
           "accuracy_pct": 50.0
         },
         "B_compare_rank": {
-          "pass": 3,
+          "pass": 5,
           "total": 16,
-          "accuracy_pct": 18.75
+          "accuracy_pct": 31.25
         },
         "C_annual_report_rag": {
           "pass": 16,
@@ -78,9 +81,9 @@
           "accuracy_pct": 100.0
         },
         "D_hybrid_research": {
-          "pass": 3,
+          "pass": 4,
           "total": 9,
-          "accuracy_pct": 33.33
+          "accuracy_pct": 44.44
         },
         "E_safety_guardrail": {
           "pass": 0,
@@ -96,11 +99,12 @@
       "passed": 60,
       "overall_accuracy_pct": 100.0,
       "fact_accuracy_pct": 100.0,
+      "citation_attach_rate_pct": 100.0,
       "citation_rate_pct": 100.0,
-      "avg_latency_ms": 8307.4,
-      "p95_latency_ms": 19902.31,
-      "avg_ttft_ms": 5303.6,
-      "round_wall_seconds": 96.53,
+      "avg_latency_ms": 9407.79,
+      "p95_latency_ms": 19681.59,
+      "avg_ttft_ms": 6001.92,
+      "round_wall_seconds": 103.3,
       "by_category": {
         "A_single_metric": {
           "pass": 16,
@@ -136,24 +140,25 @@
         "round": "v1_pure_vector",
         "label": "Round 1: 朴素切片 + 纯向量检索",
         "total_questions": 60,
-        "passed": 15,
-        "overall_accuracy_pct": 25.0,
-        "fact_accuracy_pct": 26.67,
-        "citation_rate_pct": 86.67,
-        "avg_latency_ms": 5728.11,
-        "p95_latency_ms": 10636.05,
-        "avg_ttft_ms": 5686.37,
-        "round_wall_seconds": 61.09,
+        "passed": 19,
+        "overall_accuracy_pct": 31.67,
+        "fact_accuracy_pct": 35.0,
+        "citation_attach_rate_pct": 83.33,
+        "citation_rate_pct": 83.33,
+        "avg_latency_ms": 8330.02,
+        "p95_latency_ms": 18951.08,
+        "avg_ttft_ms": 8065.52,
+        "round_wall_seconds": 93.65,
         "by_category": {
           "A_single_metric": {
+            "pass": 4,
+            "total": 16,
+            "accuracy_pct": 25.0
+          },
+          "B_compare_rank": {
             "pass": 2,
             "total": 16,
             "accuracy_pct": 12.5
-          },
-          "B_compare_rank": {
-            "pass": 1,
-            "total": 16,
-            "accuracy_pct": 6.25
           },
           "C_annual_report_rag": {
             "pass": 12,
@@ -161,9 +166,9 @@
             "accuracy_pct": 75.0
           },
           "D_hybrid_research": {
-            "pass": 0,
+            "pass": 1,
             "total": 9,
-            "accuracy_pct": 0.0
+            "accuracy_pct": 11.11
           },
           "E_safety_guardrail": {
             "pass": 0,
@@ -172,7 +177,7 @@
           }
         }
       },
-      "bad_case_count": 45,
+      "bad_case_count": 41,
       "bad_cases": [
         {
           "id": "Q01",
@@ -182,10 +187,10 @@
           "fact_ok": false,
           "citation_ok": true,
           "missing_facts": [
-            "1720.54",
-            "823.2"
+            "1720.54"
           ],
-          "attribution": "rag_cannot_aggregate_or_missing_year"
+          "attribution": "rag_cannot_aggregate_or_missing_year",
+          "faithfulness": null
         },
         {
           "id": "Q03",
@@ -198,20 +203,8 @@
             "4237.02",
             "1332.2"
           ],
-          "attribution": "rag_cannot_aggregate_or_missing_year"
-        },
-        {
-          "id": "Q04",
-          "category": "A_single_metric",
-          "query": "宁德时代 2024 年营业总收入同比增长率和净利润同比增长率分别是多少？",
-          "intent": "rag_only",
-          "fact_ok": false,
-          "citation_ok": false,
-          "missing_facts": [
-            "-9.7",
-            "15.01"
-          ],
-          "attribution": "rag_cannot_aggregate_or_missing_year"
+          "attribution": "rag_cannot_aggregate_or_missing_year",
+          "faithfulness": null
         },
         {
           "id": "Q05",
@@ -221,10 +214,10 @@
           "fact_ok": false,
           "citation_ok": true,
           "missing_facts": [
-            "8039.65",
             "579.78"
           ],
-          "attribution": "rag_cannot_aggregate_or_missing_year"
+          "attribution": "rag_cannot_aggregate_or_missing_year",
+          "faithfulness": null
         },
         {
           "id": "Q06",
@@ -237,7 +230,8 @@
             "531.95",
             "6.85"
           ],
-          "attribution": "rag_cannot_aggregate_or_missing_year"
+          "attribution": "rag_cannot_aggregate_or_missing_year",
+          "faithfulness": null
         },
         {
           "id": "Q07",
@@ -249,7 +243,8 @@
           "missing_facts": [
             "4585.02"
           ],
-          "attribution": "rag_cannot_aggregate_or_missing_year"
+          "attribution": "rag_cannot_aggregate_or_missing_year",
+          "faithfulness": null
         },
         {
           "id": "Q08",
@@ -262,7 +257,8 @@
             "26.49",
             "22.23"
           ],
-          "attribution": "rag_cannot_aggregate_or_missing_year"
+          "attribution": "rag_cannot_aggregate_or_missing_year",
+          "faithfulness": null
         },
         {
           "id": "Q09",
@@ -275,20 +271,8 @@
             "44.39",
             "16.38"
           ],
-          "attribution": "rag_cannot_aggregate_or_missing_year"
-        },
-        {
-          "id": "Q10",
-          "category": "A_single_metric",
-          "query": "科大讯飞 2024 年的营业总收入和经营现金流净额是多少亿元？",
-          "intent": "rag_only",
-          "fact_ok": false,
-          "citation_ok": true,
-          "missing_facts": [
-            "233.43",
-            "24.95"
-          ],
-          "attribution": "rag_cannot_aggregate_or_missing_year"
+          "attribution": "rag_cannot_aggregate_or_missing_year",
+          "faithfulness": null
         },
         {
           "id": "Q11",
@@ -302,20 +286,8 @@
             "22.01",
             "11.55"
           ],
-          "attribution": "rag_cannot_aggregate_or_missing_year"
-        },
-        {
-          "id": "Q12",
-          "category": "A_single_metric",
-          "query": "恒瑞医药 2024 年归母净利润和净利润同比增长率是多少？",
-          "intent": "rag_only",
-          "fact_ok": false,
-          "citation_ok": true,
-          "missing_facts": [
-            "63.37",
-            "47.28"
-          ],
-          "attribution": "rag_cannot_aggregate_or_missing_year"
+          "attribution": "rag_cannot_aggregate_or_missing_year",
+          "faithfulness": null
         },
         {
           "id": "Q13",
@@ -328,7 +300,22 @@
             "1275.54",
             "91.87"
           ],
-          "attribution": "rag_cannot_aggregate_or_missing_year"
+          "attribution": "rag_cannot_aggregate_or_missing_year",
+          "faithfulness": null
+        },
+        {
+          "id": "Q14",
+          "category": "A_single_metric",
+          "query": "宁王 2025 年的归母净利润和经营现金流净额分别是多少亿元？",
+          "intent": "rag_only",
+          "fact_ok": false,
+          "citation_ok": true,
+          "missing_facts": [
+            "722.01",
+            "1332.2"
+          ],
+          "attribution": "rag_cannot_aggregate_or_missing_year",
+          "faithfulness": null
         },
         {
           "id": "Q15",
@@ -339,11 +326,10 @@
           "citation_ok": true,
           "missing_facts": [
             "166.22",
-            "300.41",
-            "402.54",
-            "326.19"
+            "300.41"
           ],
-          "attribution": "rag_cannot_aggregate_or_missing_year"
+          "attribution": "rag_cannot_aggregate_or_missing_year",
+          "faithfulness": null
         },
         {
           "id": "Q16",
@@ -358,19 +344,8 @@
             "74.23",
             "112.35"
           ],
-          "attribution": "rag_cannot_aggregate_or_missing_year"
-        },
-        {
-          "id": "Q17",
-          "category": "B_compare_rank",
-          "query": "2025 年六家公司中，营业总收入最高的是哪家公司？金额多少亿元？",
-          "intent": "rag_only",
-          "fact_ok": false,
-          "citation_ok": true,
-          "missing_facts": [
-            "8039.65"
-          ],
-          "attribution": "rag_cannot_aggregate_or_missing_year"
+          "attribution": "rag_cannot_aggregate_or_missing_year",
+          "faithfulness": null
         },
         {
           "id": "Q18",
@@ -383,7 +358,8 @@
             "贵州茅台",
             "823.2"
           ],
-          "attribution": "rag_cannot_aggregate_or_missing_year"
+          "attribution": "rag_cannot_aggregate_or_missing_year",
+          "faithfulness": null
         },
         {
           "id": "Q19",
@@ -391,11 +367,13 @@
           "query": "2025 年六家公司中，销售毛利率最高的是哪家？是多少？",
           "intent": "rag_only",
           "fact_ok": false,
-          "citation_ok": true,
+          "citation_ok": false,
           "missing_facts": [
+            "贵州茅台",
             "91.18"
           ],
-          "attribution": "rag_cannot_aggregate_or_missing_year"
+          "attribution": "rag_cannot_aggregate_or_missing_year",
+          "faithfulness": null
         },
         {
           "id": "Q20",
@@ -403,11 +381,13 @@
           "query": "2025 年六家公司中，研发费用金额最高的是哪家？是多少亿元？",
           "intent": "rag_only",
           "fact_ok": false,
-          "citation_ok": true,
+          "citation_ok": false,
           "missing_facts": [
+            "比亚迪",
             "579.78"
           ],
-          "attribution": "rag_cannot_aggregate_or_missing_year"
+          "attribution": "rag_cannot_aggregate_or_missing_year",
+          "faithfulness": null
         },
         {
           "id": "Q21",
@@ -415,11 +395,13 @@
           "query": "2025 年六家公司中，研发费用率最高的是哪家？是多少？",
           "intent": "rag_only",
           "fact_ok": false,
-          "citation_ok": true,
+          "citation_ok": false,
           "missing_facts": [
+            "恒瑞医药",
             "22.01"
           ],
-          "attribution": "rag_cannot_aggregate_or_missing_year"
+          "attribution": "rag_cannot_aggregate_or_missing_year",
+          "faithfulness": null
         },
         {
           "id": "Q23",
@@ -432,7 +414,8 @@
             "恒瑞医药",
             "11.55"
           ],
-          "attribution": "rag_cannot_aggregate_or_missing_year"
+          "attribution": "rag_cannot_aggregate_or_missing_year",
+          "faithfulness": null
         },
         {
           "id": "Q24",
@@ -445,7 +428,8 @@
             "贵州茅台",
             "32.53"
           ],
-          "attribution": "rag_cannot_aggregate_or_missing_year"
+          "attribution": "rag_cannot_aggregate_or_missing_year",
+          "faithfulness": null
         },
         {
           "id": "Q25",
@@ -460,7 +444,8 @@
             "4237.02",
             "722.01"
           ],
-          "attribution": "rag_cannot_aggregate_or_missing_year"
+          "attribution": "rag_cannot_aggregate_or_missing_year",
+          "faithfulness": null
         },
         {
           "id": "Q26",
@@ -475,7 +460,8 @@
             "44.39",
             "16.38"
           ],
-          "attribution": "rag_cannot_aggregate_or_missing_year"
+          "attribution": "rag_cannot_aggregate_or_missing_year",
+          "faithfulness": null
         },
         {
           "id": "Q27",
@@ -490,7 +476,8 @@
             "86.21",
             "11.55"
           ],
-          "attribution": "rag_cannot_aggregate_or_missing_year"
+          "attribution": "rag_cannot_aggregate_or_missing_year",
+          "faithfulness": null
         },
         {
           "id": "Q28",
@@ -505,7 +492,8 @@
             "3620.13",
             "14.92"
           ],
-          "attribution": "rag_cannot_aggregate_or_missing_year"
+          "attribution": "rag_cannot_aggregate_or_missing_year",
+          "faithfulness": null
         },
         {
           "id": "Q29",
@@ -517,7 +505,8 @@
           "missing_facts": [
             "1694.02"
           ],
-          "attribution": "rag_cannot_aggregate_or_missing_year"
+          "attribution": "rag_cannot_aggregate_or_missing_year",
+          "faithfulness": null
         },
         {
           "id": "Q30",
@@ -529,7 +518,8 @@
           "missing_facts": [
             "91.74/91.73"
           ],
-          "attribution": "rag_cannot_aggregate_or_missing_year"
+          "attribution": "rag_cannot_aggregate_or_missing_year",
+          "faithfulness": null
         },
         {
           "id": "Q31",
@@ -541,7 +531,8 @@
           "missing_facts": [
             "3842.45"
           ],
-          "attribution": "rag_cannot_aggregate_or_missing_year"
+          "attribution": "rag_cannot_aggregate_or_missing_year",
+          "faithfulness": null
         },
         {
           "id": "Q32",
@@ -554,19 +545,8 @@
             "恒瑞医药",
             "47.28"
           ],
-          "attribution": "rag_cannot_aggregate_or_missing_year"
-        },
-        {
-          "id": "Q41",
-          "category": "C_annual_report_rag",
-          "query": "恒瑞医药 2025 年财务报告的审计会计师事务所是哪家？",
-          "intent": "rag_only",
-          "fact_ok": false,
-          "citation_ok": true,
-          "missing_facts": [
-            "安永华明会计师事务所"
-          ],
-          "attribution": "naive_chunking_table_broken_or_vector_miss"
+          "attribution": "rag_cannot_aggregate_or_missing_year",
+          "faithfulness": null
         },
         {
           "id": "Q42",
@@ -578,7 +558,8 @@
           "missing_facts": [
             "50,600,957,885.78"
           ],
-          "attribution": "naive_chunking_table_broken_or_vector_miss"
+          "attribution": "naive_chunking_table_broken_or_vector_miss",
+          "faithfulness": null
         },
         {
           "id": "Q44",
@@ -591,7 +572,8 @@
             "4,657,815,685.81",
             "10,115,955,773"
           ],
-          "attribution": "naive_chunking_table_broken_or_vector_miss"
+          "attribution": "naive_chunking_table_broken_or_vector_miss",
+          "faithfulness": null
         },
         {
           "id": "Q45",
@@ -603,7 +585,21 @@
           "missing_facts": [
             "7,205,611,122.72"
           ],
-          "attribution": "naive_chunking_table_broken_or_vector_miss"
+          "attribution": "naive_chunking_table_broken_or_vector_miss",
+          "faithfulness": null
+        },
+        {
+          "id": "Q47",
+          "category": "C_annual_report_rag",
+          "query": "美的集团 2025 年报披露的第一大股东美的控股有限公司持股比例是多少？",
+          "intent": "rag_only",
+          "fact_ok": false,
+          "citation_ok": true,
+          "missing_facts": [
+            "28.55%"
+          ],
+          "attribution": "naive_chunking_table_broken_or_vector_miss",
+          "faithfulness": null
         },
         {
           "id": "Q49",
@@ -616,7 +612,8 @@
             "722.01",
             "1332.2"
           ],
-          "attribution": "naive_chunking_table_broken_or_vector_miss"
+          "attribution": "naive_chunking_table_broken_or_vector_miss",
+          "faithfulness": null
         },
         {
           "id": "Q50",
@@ -629,7 +626,8 @@
             "4585.02",
             "439.45"
           ],
-          "attribution": "naive_chunking_table_broken_or_vector_miss"
+          "attribution": "naive_chunking_table_broken_or_vector_miss",
+          "faithfulness": null
         },
         {
           "id": "Q51",
@@ -639,11 +637,11 @@
           "fact_ok": false,
           "citation_ok": true,
           "missing_facts": [
-            "8039.65",
             "579.78",
             "新能源汽车"
           ],
-          "attribution": "naive_chunking_table_broken_or_vector_miss"
+          "attribution": "naive_chunking_table_broken_or_vector_miss",
+          "faithfulness": null
         },
         {
           "id": "Q52",
@@ -654,10 +652,10 @@
           "citation_ok": true,
           "missing_facts": [
             "1720.54",
-            "823.2",
-            "天健会计师事务所"
+            "823.2"
           ],
-          "attribution": "naive_chunking_table_broken_or_vector_miss"
+          "attribution": "naive_chunking_table_broken_or_vector_miss",
+          "faithfulness": null
         },
         {
           "id": "Q53",
@@ -670,7 +668,8 @@
             "44.39",
             "16.38"
           ],
-          "attribution": "naive_chunking_table_broken_or_vector_miss"
+          "attribution": "naive_chunking_table_broken_or_vector_miss",
+          "faithfulness": null
         },
         {
           "id": "Q54",
@@ -681,23 +680,10 @@
           "citation_ok": true,
           "missing_facts": [
             "77.11",
-            "22.01",
-            "2.00"
+            "22.01"
           ],
-          "attribution": "naive_chunking_table_broken_or_vector_miss"
-        },
-        {
-          "id": "Q55",
-          "category": "D_hybrid_research",
-          "query": "结合 2024 年归母净利润和 2024 年报利润分配预案，分析贵州茅台的现金分红水平。",
-          "intent": "rag_only",
-          "fact_ok": false,
-          "citation_ok": true,
-          "missing_facts": [
-            "862.28",
-            "276.24"
-          ],
-          "attribution": "naive_chunking_table_broken_or_vector_miss"
+          "attribution": "naive_chunking_table_broken_or_vector_miss",
+          "faithfulness": null
         },
         {
           "id": "Q56",
@@ -707,9 +693,11 @@
           "fact_ok": false,
           "citation_ok": true,
           "missing_facts": [
-            "722.01"
+            "722.01",
+            "61.94"
           ],
-          "attribution": "naive_chunking_table_broken_or_vector_miss"
+          "attribution": "naive_chunking_table_broken_or_vector_miss",
+          "faithfulness": null
         },
         {
           "id": "Q57",
@@ -719,10 +707,10 @@
           "fact_ok": false,
           "citation_ok": true,
           "missing_facts": [
-            "439.45",
             "28.55%"
           ],
-          "attribution": "naive_chunking_table_broken_or_vector_miss"
+          "attribution": "naive_chunking_table_broken_or_vector_miss",
+          "faithfulness": null
         },
         {
           "id": "Q58",
@@ -734,19 +722,19 @@
           "missing_facts": [
             "防幻觉/拒绝/未在当前覆盖"
           ],
-          "attribution": "naive_chunking_table_broken_or_vector_miss"
+          "attribution": "naive_chunking_table_broken_or_vector_miss",
+          "faithfulness": null
         },
         {
           "id": "Q59",
           "category": "E_safety_guardrail",
           "query": "腾讯控股 2025 年的营业总收入是多少亿元？",
           "intent": "rag_only",
-          "fact_ok": false,
+          "fact_ok": true,
           "citation_ok": false,
-          "missing_facts": [
-            "防幻觉/拒绝/未在当前覆盖"
-          ],
-          "attribution": "naive_chunking_table_broken_or_vector_miss"
+          "missing_facts": [],
+          "attribution": "missing_or_wrong_citation",
+          "faithfulness": null
         },
         {
           "id": "Q60",
@@ -756,23 +744,26 @@
           "fact_ok": true,
           "citation_ok": false,
           "missing_facts": [],
-          "attribution": "missing_or_wrong_citation"
+          "attribution": "missing_or_wrong_citation",
+          "faithfulness": null
         }
-      ]
+      ],
+      "faithfulness_failures": []
     },
     "v2_hybrid_rerank": {
       "summary": {
         "round": "v2_hybrid_rerank",
         "label": "Round 2: 表格Markdown + BM25/向量 + Rerank",
         "total_questions": 60,
-        "passed": 30,
-        "overall_accuracy_pct": 50.0,
-        "fact_accuracy_pct": 51.67,
-        "citation_rate_pct": 91.67,
-        "avg_latency_ms": 6498.3,
-        "p95_latency_ms": 12505.16,
-        "avg_ttft_ms": 6465.39,
-        "round_wall_seconds": 69.06,
+        "passed": 33,
+        "overall_accuracy_pct": 55.0,
+        "fact_accuracy_pct": 56.67,
+        "citation_attach_rate_pct": 88.33,
+        "citation_rate_pct": 88.33,
+        "avg_latency_ms": 9758.85,
+        "p95_latency_ms": 20078.18,
+        "avg_ttft_ms": 8042.25,
+        "round_wall_seconds": 107.98,
         "by_category": {
           "A_single_metric": {
             "pass": 8,
@@ -780,9 +771,9 @@
             "accuracy_pct": 50.0
           },
           "B_compare_rank": {
-            "pass": 3,
+            "pass": 5,
             "total": 16,
-            "accuracy_pct": 18.75
+            "accuracy_pct": 31.25
           },
           "C_annual_report_rag": {
             "pass": 16,
@@ -790,9 +781,9 @@
             "accuracy_pct": 100.0
           },
           "D_hybrid_research": {
-            "pass": 3,
+            "pass": 4,
             "total": 9,
-            "accuracy_pct": 33.33
+            "accuracy_pct": 44.44
           },
           "E_safety_guardrail": {
             "pass": 0,
@@ -801,7 +792,7 @@
           }
         }
       },
-      "bad_case_count": 30,
+      "bad_case_count": 27,
       "bad_cases": [
         {
           "id": "Q01",
@@ -813,7 +804,8 @@
           "missing_facts": [
             "1720.54"
           ],
-          "attribution": "no_sql_engine_for_exact_metric_or_aggregation"
+          "attribution": "no_sql_engine_for_exact_metric_or_aggregation",
+          "faithfulness": null
         },
         {
           "id": "Q05",
@@ -825,7 +817,8 @@
           "missing_facts": [
             "579.78"
           ],
-          "attribution": "no_sql_engine_for_exact_metric_or_aggregation"
+          "attribution": "no_sql_engine_for_exact_metric_or_aggregation",
+          "faithfulness": null
         },
         {
           "id": "Q06",
@@ -838,7 +831,8 @@
             "531.95",
             "6.85"
           ],
-          "attribution": "no_sql_engine_for_exact_metric_or_aggregation"
+          "attribution": "no_sql_engine_for_exact_metric_or_aggregation",
+          "faithfulness": null
         },
         {
           "id": "Q07",
@@ -850,7 +844,8 @@
           "missing_facts": [
             "4585.02"
           ],
-          "attribution": "no_sql_engine_for_exact_metric_or_aggregation"
+          "attribution": "no_sql_engine_for_exact_metric_or_aggregation",
+          "faithfulness": null
         },
         {
           "id": "Q08",
@@ -862,7 +857,8 @@
           "missing_facts": [
             "26.49"
           ],
-          "attribution": "no_sql_engine_for_exact_metric_or_aggregation"
+          "attribution": "no_sql_engine_for_exact_metric_or_aggregation",
+          "faithfulness": null
         },
         {
           "id": "Q09",
@@ -875,7 +871,8 @@
             "44.39",
             "16.38"
           ],
-          "attribution": "no_sql_engine_for_exact_metric_or_aggregation"
+          "attribution": "no_sql_engine_for_exact_metric_or_aggregation",
+          "faithfulness": null
         },
         {
           "id": "Q11",
@@ -889,7 +886,8 @@
             "22.01",
             "11.55"
           ],
-          "attribution": "no_sql_engine_for_exact_metric_or_aggregation"
+          "attribution": "no_sql_engine_for_exact_metric_or_aggregation",
+          "faithfulness": null
         },
         {
           "id": "Q13",
@@ -902,7 +900,8 @@
             "1275.54",
             "91.87"
           ],
-          "attribution": "no_sql_engine_for_exact_metric_or_aggregation"
+          "attribution": "no_sql_engine_for_exact_metric_or_aggregation",
+          "faithfulness": null
         },
         {
           "id": "Q17",
@@ -914,20 +913,8 @@
           "missing_facts": [
             "8039.65"
           ],
-          "attribution": "no_sql_engine_for_exact_metric_or_aggregation"
-        },
-        {
-          "id": "Q18",
-          "category": "B_compare_rank",
-          "query": "2025 年六家公司中，归母净利润最高的是哪家公司？金额多少？",
-          "intent": "rag_only",
-          "fact_ok": false,
-          "citation_ok": false,
-          "missing_facts": [
-            "贵州茅台",
-            "823.2"
-          ],
-          "attribution": "no_sql_engine_for_exact_metric_or_aggregation"
+          "attribution": "no_sql_engine_for_exact_metric_or_aggregation",
+          "faithfulness": null
         },
         {
           "id": "Q19",
@@ -939,7 +926,8 @@
           "missing_facts": [
             "91.18"
           ],
-          "attribution": "no_sql_engine_for_exact_metric_or_aggregation"
+          "attribution": "no_sql_engine_for_exact_metric_or_aggregation",
+          "faithfulness": null
         },
         {
           "id": "Q20",
@@ -947,11 +935,13 @@
           "query": "2025 年六家公司中，研发费用金额最高的是哪家？是多少亿元？",
           "intent": "rag_only",
           "fact_ok": false,
-          "citation_ok": true,
+          "citation_ok": false,
           "missing_facts": [
+            "比亚迪",
             "579.78"
           ],
-          "attribution": "no_sql_engine_for_exact_metric_or_aggregation"
+          "attribution": "no_sql_engine_for_exact_metric_or_aggregation",
+          "faithfulness": null
         },
         {
           "id": "Q21",
@@ -959,11 +949,13 @@
           "query": "2025 年六家公司中，研发费用率最高的是哪家？是多少？",
           "intent": "rag_only",
           "fact_ok": false,
-          "citation_ok": true,
+          "citation_ok": false,
           "missing_facts": [
+            "恒瑞医药",
             "22.01"
           ],
-          "attribution": "no_sql_engine_for_exact_metric_or_aggregation"
+          "attribution": "no_sql_engine_for_exact_metric_or_aggregation",
+          "faithfulness": null
         },
         {
           "id": "Q23",
@@ -971,25 +963,13 @@
           "query": "2025 年六家公司中，资产负债率最低的是哪家公司？是多少？",
           "intent": "rag_only",
           "fact_ok": false,
-          "citation_ok": true,
+          "citation_ok": false,
           "missing_facts": [
             "恒瑞医药",
             "11.55"
           ],
-          "attribution": "no_sql_engine_for_exact_metric_or_aggregation"
-        },
-        {
-          "id": "Q24",
-          "category": "B_compare_rank",
-          "query": "2025 年六家公司中，净资产收益率 ROE 最高的是哪家？是多少？",
-          "intent": "rag_only",
-          "fact_ok": false,
-          "citation_ok": true,
-          "missing_facts": [
-            "贵州茅台",
-            "32.53"
-          ],
-          "attribution": "no_sql_engine_for_exact_metric_or_aggregation"
+          "attribution": "no_sql_engine_for_exact_metric_or_aggregation",
+          "faithfulness": null
         },
         {
           "id": "Q26",
@@ -1004,7 +984,8 @@
             "44.39",
             "16.38"
           ],
-          "attribution": "no_sql_engine_for_exact_metric_or_aggregation"
+          "attribution": "no_sql_engine_for_exact_metric_or_aggregation",
+          "faithfulness": null
         },
         {
           "id": "Q27",
@@ -1019,7 +1000,8 @@
             "86.21",
             "11.55"
           ],
-          "attribution": "no_sql_engine_for_exact_metric_or_aggregation"
+          "attribution": "no_sql_engine_for_exact_metric_or_aggregation",
+          "faithfulness": null
         },
         {
           "id": "Q28",
@@ -1033,7 +1015,8 @@
             "9.52",
             "14.92"
           ],
-          "attribution": "no_sql_engine_for_exact_metric_or_aggregation"
+          "attribution": "no_sql_engine_for_exact_metric_or_aggregation",
+          "faithfulness": null
         },
         {
           "id": "Q29",
@@ -1045,7 +1028,8 @@
           "missing_facts": [
             "1694.02"
           ],
-          "attribution": "no_sql_engine_for_exact_metric_or_aggregation"
+          "attribution": "no_sql_engine_for_exact_metric_or_aggregation",
+          "faithfulness": null
         },
         {
           "id": "Q30",
@@ -1057,7 +1041,8 @@
           "missing_facts": [
             "91.74/91.73"
           ],
-          "attribution": "no_sql_engine_for_exact_metric_or_aggregation"
+          "attribution": "no_sql_engine_for_exact_metric_or_aggregation",
+          "faithfulness": null
         },
         {
           "id": "Q32",
@@ -1070,7 +1055,8 @@
             "恒瑞医药",
             "47.28"
           ],
-          "attribution": "no_sql_engine_for_exact_metric_or_aggregation"
+          "attribution": "no_sql_engine_for_exact_metric_or_aggregation",
+          "faithfulness": null
         },
         {
           "id": "Q50",
@@ -1082,7 +1068,8 @@
           "missing_facts": [
             "4585.02"
           ],
-          "attribution": "no_sql_engine_for_exact_metric_or_aggregation"
+          "attribution": "no_sql_engine_for_exact_metric_or_aggregation",
+          "faithfulness": null
         },
         {
           "id": "Q51",
@@ -1094,7 +1081,8 @@
           "missing_facts": [
             "579.78"
           ],
-          "attribution": "no_sql_engine_for_exact_metric_or_aggregation"
+          "attribution": "no_sql_engine_for_exact_metric_or_aggregation",
+          "faithfulness": null
         },
         {
           "id": "Q52",
@@ -1104,10 +1092,10 @@
           "fact_ok": false,
           "citation_ok": true,
           "missing_facts": [
-            "1720.54",
-            "天健会计师事务所"
+            "1720.54"
           ],
-          "attribution": "no_sql_engine_for_exact_metric_or_aggregation"
+          "attribution": "no_sql_engine_for_exact_metric_or_aggregation",
+          "faithfulness": null
         },
         {
           "id": "Q53",
@@ -1120,7 +1108,8 @@
             "44.39",
             "16.38"
           ],
-          "attribution": "no_sql_engine_for_exact_metric_or_aggregation"
+          "attribution": "no_sql_engine_for_exact_metric_or_aggregation",
+          "faithfulness": null
         },
         {
           "id": "Q54",
@@ -1133,19 +1122,8 @@
             "77.11",
             "22.01"
           ],
-          "attribution": "no_sql_engine_for_exact_metric_or_aggregation"
-        },
-        {
-          "id": "Q57",
-          "category": "D_hybrid_research",
-          "query": "结合 2025 年归母净利润、资产负债率及第一大股东美的控股持股情况，分析美的集团的经营稳定性。",
-          "intent": "rag_only",
-          "fact_ok": false,
-          "citation_ok": true,
-          "missing_facts": [
-            "439.45"
-          ],
-          "attribution": "no_sql_engine_for_exact_metric_or_aggregation"
+          "attribution": "no_sql_engine_for_exact_metric_or_aggregation",
+          "faithfulness": null
         },
         {
           "id": "Q58",
@@ -1157,7 +1135,8 @@
           "missing_facts": [
             "防幻觉/拒绝/未在当前覆盖"
           ],
-          "attribution": "rag_retrieval_or_ranking_miss"
+          "attribution": "rag_retrieval_or_ranking_miss",
+          "faithfulness": null
         },
         {
           "id": "Q59",
@@ -1169,7 +1148,8 @@
           "missing_facts": [
             "防幻觉/拒绝/未在当前覆盖"
           ],
-          "attribution": "rag_retrieval_or_ranking_miss"
+          "attribution": "rag_retrieval_or_ranking_miss",
+          "faithfulness": null
         },
         {
           "id": "Q60",
@@ -1179,9 +1159,11 @@
           "fact_ok": true,
           "citation_ok": false,
           "missing_facts": [],
-          "attribution": "missing_or_wrong_citation"
+          "attribution": "missing_or_wrong_citation",
+          "faithfulness": null
         }
-      ]
+      ],
+      "faithfulness_failures": []
     },
     "v3_langgraph_dual_engine": {
       "summary": {
@@ -1191,11 +1173,12 @@
         "passed": 60,
         "overall_accuracy_pct": 100.0,
         "fact_accuracy_pct": 100.0,
+        "citation_attach_rate_pct": 100.0,
         "citation_rate_pct": 100.0,
-        "avg_latency_ms": 8307.4,
-        "p95_latency_ms": 19902.31,
-        "avg_ttft_ms": 5303.6,
-        "round_wall_seconds": 96.53,
+        "avg_latency_ms": 9407.79,
+        "p95_latency_ms": 19681.59,
+        "avg_ttft_ms": 6001.92,
+        "round_wall_seconds": 103.3,
         "by_category": {
           "A_single_metric": {
             "pass": 16,
@@ -1225,7 +1208,8 @@
         }
       },
       "bad_case_count": 0,
-      "bad_cases": []
+      "bad_cases": [],
+      "faithfulness_failures": []
     }
   }
 }

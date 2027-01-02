@@ -4,7 +4,7 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>FinSight · A股财报智能投研终端</title>
-<link rel="stylesheet" href="/static/app.css?v=12" />
+<link rel="stylesheet" href="/static/app.css?v=13" />
 </head>
 <body>
 <div class="app-shell">
@@ -74,7 +74,7 @@
       <button class="rail-action" onclick="openMemoryDrawer()">
         <span class="rail-action-left">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2a7 7 0 0 1 7 7c0 2.6-1.4 4.8-3.5 6l-.5 3H9l-.5-3A7 7 0 0 1 5 9a7 7 0 0 1 7-7z"/><line x1="9" y1="21" x2="15" y2="21"/></svg>
-          长期记忆
+          投研画像
         </span>
         <span class="rail-tag" id="memCountTag">0</span>
       </button>
@@ -121,14 +121,13 @@
         <div class="search-dropdown" id="stockSearchDrop"></div>
       </div>
       <div class="topbar-controls">
+        <button class="ghost-btn mobile-only" onclick="openMemoryDrawer()" title="投研画像">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2a7 7 0 0 1 7 7c0 2.6-1.4 4.8-3.5 6l-.5 3H9l-.5-3A7 7 0 0 1 5 9a7 7 0 0 1 7-7z"/></svg>
+        </button>
         <button class="ghost-btn mobile-only" onclick="openLlmModal()" title="模型配置">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M12 1v4M12 19v4M4.22 4.22l2.83 2.83M16.95 16.95l2.83 2.83M1 12h4M19 12h4M4.22 19.78l2.83-2.83M16.95 7.05l2.83-2.83"/></svg>
         </button>
-        <button class="ghost-btn" onclick="openMemoryDrawer()" title="查看长期记忆">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2a7 7 0 0 1 7 7c0 2.6-1.4 4.8-3.5 6l-.5 3H9l-.5-3A7 7 0 0 1 5 9a7 7 0 0 1 7-7z"/></svg>
-          <span>记忆</span>
-        </button>
-        <button class="ghost-btn" onclick="resetThread()" title="清空当前对话">
+        <button class="ghost-btn" onclick="resetThread()" title="新建对话">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>
           <span>新对话</span>
         </button>
@@ -620,31 +619,57 @@
   </div>
 </aside>
 
-<!-- Slide-Over Mem0 Memory Drawer -->
+<!-- Slide-Over Investor Profile Drawer -->
 <aside class="drawer narrow" id="memoryDrawer">
   <div class="drawer-head">
     <div>
-      <div style="font-size:14.5px;font-weight:600;">长期投研记忆（Mem0）</div>
-      <div style="font-size:12px;color:var(--text-muted);">按 User ID 隔离，冲突自动覆盖更新</div>
+      <div style="font-size:14.5px;font-weight:600;">个人投研画像</div>
+      <div style="font-size:12px;color:var(--text-muted);">AI 每次分析都会按你的风格、指标与自选股给出判断</div>
     </div>
     <button class="ghost-btn" onclick="closeOverlays()">关闭</button>
   </div>
   <div class="drawer-body">
-    <div>
-      <label class="field-label">当前用户 ID</label>
-      <input id="userIdInput" class="field-input" value="analyst_zhao" onchange="refreshMemory()" />
+    <div class="profile-sec">
+      <div class="profile-sec-label">一键切换投资风格</div>
+      <div class="profile-preset-grid" id="profilePresetGrid"></div>
     </div>
-    <div id="memoryList" style="display:flex;flex-direction:column;gap:8px;"></div>
-    <div style="padding-top:12px;border-top:1px solid var(--border-subtle);display:flex;flex-direction:column;gap:10px;">
-      <div style="font-size:12px;color:var(--text-secondary);font-weight:500;">手动添加偏好</div>
-      <select id="memCatInput" class="select-dark" style="width:100%;">
-        <option value="watchlist">重点关注标的 (watchlist)</option>
-        <option value="metric_preference">核心关注指标 (metric_preference)</option>
-        <option value="risk_profile">投资风险风格 (risk_profile)</option>
-      </select>
-      <input id="memTextInput" class="field-input" placeholder="输入关注标的、核心指标或风险偏好…" />
-      <button class="btn-white" style="width:100%;" onclick="addMemoryFact()">保存偏好记忆</button>
+
+    <div class="profile-sec">
+      <div class="profile-wl-head">
+        <span class="profile-sec-label">自选股联动</span>
+        <button type="button" class="ws-link" onclick="syncWatchlistToProfile(false)">立即同步 →</button>
+      </div>
+      <div class="profile-wl-box">
+        <div class="profile-wl-chips" id="profileWatchlistChips"></div>
+        <div class="profile-wl-tip" id="profileSyncMsg">在「个股终端」加自选时自动同步到 AI 画像。</div>
+      </div>
     </div>
+
+    <div class="profile-sec">
+      <div class="profile-sec-label">当前生效偏好</div>
+      <div id="memoryList" style="display:flex;flex-direction:column;gap:8px;"></div>
+    </div>
+
+    <details class="profile-adv">
+      <summary>高级：手动添加偏好 / 切换账户</summary>
+      <div class="profile-adv-body">
+        <div>
+          <label class="field-label">当前账户标识</label>
+          <input id="userIdInput" class="field-input mono" value="analyst_zhao" onchange="refreshMemory()" />
+        </div>
+        <div>
+          <label class="field-label">偏好分类</label>
+          <select id="memCatInput" class="select-dark" style="width:100%;">
+            <option value="watchlist">重点关注标的</option>
+            <option value="metric_preference">核心关注指标</option>
+            <option value="risk_profile">投资风险风格</option>
+            <option value="general">其他研究偏好</option>
+          </select>
+        </div>
+        <input id="memTextInput" class="field-input" placeholder="输入自定义偏好，例如：优先关注出海占比…" />
+        <button class="btn-white" style="width:100%;" onclick="addMemoryFact()">保存偏好</button>
+      </div>
+    </details>
   </div>
 </aside>
 
@@ -704,6 +729,6 @@
 </div>
 
 <script src="/static/vendor/echarts.min.js"></script>
-<script src="/static/app.js?v=12"></script>
+<script src="/static/app.js?v=13"></script>
 </body>
 </html>

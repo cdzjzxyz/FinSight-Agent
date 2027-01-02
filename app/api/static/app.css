@@ -1847,6 +1847,66 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .pager-btn:disabled { opacity: 0.35; cursor: not-allowed; }
 .pager-ellipsis { padding: 0 3px; color: var(--text-muted); }
 
+/* Investor Profile Drawer */
+.profile-sec { display: flex; flex-direction: column; gap: 8px; }
+.profile-sec-label { font-size: 11.5px; font-weight: 500; color: var(--text-muted); letter-spacing: 0.02em; }
+.profile-preset-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.profile-preset {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  padding: 10px 11px;
+  border-radius: 9px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.14s, background 0.14s;
+}
+.profile-preset:hover { border-color: var(--border-strong); background: var(--bg-elevated); }
+.profile-preset.active { border-color: var(--text-primary); background: var(--bg-elevated); }
+.pp-title { font-size: 12.5px; font-weight: 600; }
+.pp-desc { font-size: 11px; color: var(--text-muted); line-height: 1.4; }
+.profile-wl-head { display: flex; align-items: center; justify-content: space-between; }
+.profile-wl-box {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 9px;
+  padding: 10px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.profile-wl-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.profile-wl-chip {
+  font-size: 11.5px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-default);
+  color: var(--text-secondary);
+}
+.profile-wl-tip { font-size: 11px; color: var(--text-muted); }
+.profile-adv {
+  border-top: 1px solid var(--border-subtle);
+  padding-top: 10px;
+}
+.profile-adv summary {
+  font-size: 12px;
+  color: var(--text-secondary);
+  cursor: pointer;
+  user-select: none;
+}
+.profile-adv summary:hover { color: var(--text-primary); }
+.profile-adv-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 12px;
+}
+
 /* ==================== RESPONSIVE ==================== */
 @media (max-width: 1180px) {
   .index-grid, .stock-kpi-strip { grid-template-columns: repeat(3, minmax(0, 1fr)); }

@@ -1118,6 +1118,7 @@ function toggleWatchlistCurrent() {
   saveWatchlist();
   updateWatchlistBtnState();
   loadHeroScope();
+  syncWatchlistToProfile(true);
 }
 
 function ingestCurrentStock() {
@@ -1866,25 +1867,137 @@ async function saveLlmSettings() {
   }
 }
 
-// ==================== LONG-TERM MEMORY ====================
+// ==================== INVESTOR PROFILE & MEMORY SYNC ====================
+
+const PROFILE_CAT_LABELS = {
+  watchlist: "重点关注",
+  metric_preference: "核心指标",
+  risk_profile: "风险风格",
+  general: "研究偏好",
+};
+
+const PROFILE_PRESETS = [
+  {
+    key: "defensive",
+    title: "防御低负债",
+    desc: "低负债 · 稳健自由现金流",
+    risk: "偏好稳健防御型标的，注重低资产负债率与盈利稳定性",
+    metric: "核心关注指标：经营活动现金流净额、资产负债率与偿债能力",
+  },
+  {
+    key: "dividend",
+    title: "高股息红利",
+    desc: "分红率 · 持续现金回报",
+    risk: "偏好高股息红利价值型标的，注重长期现金分红回报",
+    metric: "核心关注指标：现金分红预案、股息率、ROE 与自由现金流",
+  },
+  {
+    key: "growth",
+    title: "成长科技",
+    desc: "高研发 · 营收与业绩弹性",
+    risk: "偏好成长进取型标的，看重行业景气度与长期扩张空间",
+    metric: "核心关注指标：营收同比增速、归母净利润增速与研发费用率",
+  },
+  {
+    key: "cashflow",
+    title: "现金流优先",
+    desc: "净现比 · 真实盈利质量",
+    risk: "偏好盈利质量导向，要求利润有扎实现金流支撑",
+    metric: "核心关注指标：净现比、经营现金流净额、毛利率与 ROE",
+  },
+];
+
+function _activeUid() {
+  return document.getElementById("userIdInput")?.value.trim() || "analyst_zhao";
+}
+
+function renderProfilePresets(facts = []) {
+  const grid = document.getElementById("profilePresetGrid");
+  if (!grid) return;
+  const joined = facts.map(f => String(f.content || "")).join(" ");
+  grid.innerHTML = PROFILE_PRESETS.map(p => {
+    const isActive = joined.includes(p.risk.slice(0, 8));
+    return `
+      <button type="button" class="profile-preset ${isActive ? "active" : ""}" onclick="applyStylePreset('${p.key}')">
+        <span class="pp-title">${escHtml(p.title)}</span>
+        <span class="pp-desc">${escHtml(p.desc)}</span>
+      </button>`;
+  }).join("");
+}
+
+function renderProfileWatchlistChips() {
+  const box = document.getElementById("profileWatchlistChips");
+  if (!box) return;
+  if (!state.watchlist.length) {
+    box.innerHTML = `<span class="profile-wl-tip">暂未加自选股，可在「个股终端」点击 ☆ 加自选</span>`;
+    return;
+  }
+  box.innerHTML = state.watchlist.map(w =>
+    `<span class="profile-wl-chip">${escHtml(w.company_name || w.stock_code)} <code class="mono" style="color:var(--text-muted)">${escHtml(w.stock_code)}</code></span>`
+  ).join("");
+}
+
+async function applyStylePreset(key) {
+  const preset = PROFILE_PRESETS.find(p => p.key === key);
+  if (!preset) return;
+  const uid = _activeUid();
+  await Promise.all([
+    fetch(`/api/memory/${encodeURIComponent(uid)}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ category: "risk_profile", content: preset.risk, slot_key: "ui_risk_profile" }),
+    }),
+    fetch(`/api/memory/${encodeURIComponent(uid)}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ category: "metric_preference", content: preset.metric, slot_key: "ui_metric_preference" }),
+    }),
+  ]);
+  await refreshMemory();
+}
+
+async function syncWatchlistToProfile(silent = false) {
+  const msg = document.getElementById("profileSyncMsg");
+  if (!state.watchlist.length) {
+    if (!silent && msg) msg.textContent = "当前无自选股可同步，请先在「个股终端」加自选。";
+    return;
+  }
+  const uid = _activeUid();
+  const names = state.watchlist.map(w => `${w.company_name || w.stock_code}(${w.stock_code})`).join("、");
+  try {
+    await fetch(`/api/memory/${encodeURIComponent(uid)}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        category: "watchlist",
+        content: `用户重点关注自选标的：${names}`,
+        slot_key: "ui_watchlist",
+      }),
+    });
+    if (msg) msg.textContent = `已同步 ${state.watchlist.length} 只自选股至 AI 画像。`;
+    await refreshMemory();
+  } catch (_) {}
+}
 
 async function refreshMemory() {
-  const uid = document.getElementById("userIdInput").value.trim() || "analyst_zhao";
+  const uid = _activeUid();
+  renderProfileWatchlistChips();
   try {
     const r = await fetch(`/api/memory/${encodeURIComponent(uid)}`);
     const d = await r.json();
     const facts = d.facts || [];
     document.getElementById("memCountTag").textContent = String(facts.length);
+    renderProfilePresets(facts);
     const box = document.getElementById("memoryList");
     if (!facts.length) {
-      box.innerHTML = `<div style="font-size:12.5px;color:var(--text-muted);line-height:1.6;">暂无长期记忆。在对话中陈述关注的标的或指标即可自动抽取，或在下方手动添加。</div>`;
+      box.innerHTML = `<div style="font-size:12.5px;color:var(--text-muted);line-height:1.6;">暂无偏好。点上方风格预设即可一键启用。</div>`;
       return;
     }
     box.innerHTML = facts.map(f => `
       <div class="mem-row">
         <div>
-          <div class="mem-cat">${escHtml(f.category)}</div>
-          <div style="font-size:13px;color:var(--text-primary);line-height:1.5;">${escHtml(f.content)}</div>
+          <div class="mem-cat">${escHtml(PROFILE_CAT_LABELS[f.category] || f.category)}</div>
+          <div style="font-size:12.5px;color:var(--text-primary);line-height:1.5;">${escHtml(f.content)}</div>
         </div>
         <button class="mem-del" onclick="deleteMemoryFact('${escHtml(f.fact_id)}')" aria-label="删除">✕</button>
       </div>`).join("");
@@ -1892,7 +2005,7 @@ async function refreshMemory() {
 }
 
 async function addMemoryFact() {
-  const uid = document.getElementById("userIdInput").value.trim() || "analyst_zhao";
+  const uid = _activeUid();
   const content = document.getElementById("memTextInput").value.trim();
   if (!content) return;
   await fetch(`/api/memory/${encodeURIComponent(uid)}`, {
@@ -1905,7 +2018,7 @@ async function addMemoryFact() {
 }
 
 async function deleteMemoryFact(factId) {
-  const uid = document.getElementById("userIdInput").value.trim() || "analyst_zhao";
+  const uid = _activeUid();
   await fetch(`/api/memory/${encodeURIComponent(uid)}/${encodeURIComponent(factId)}`, { method: "DELETE" });
   refreshMemory();
 }
@@ -2285,6 +2398,7 @@ async function sendQuery() {
               sqlRowCount ? `SQL ${sqlRowCount}行` : "",
               pdfCitCount ? `年报 ${pdfCitCount}页` : "",
               liveCompanies.length ? `实时 ${liveCompanies.length}股` : "",
+              Array.isArray(payload.recalled_memories) && payload.recalled_memories.length ? `已按画像分析` : "",
               `${payload.steps_used}步`,
               `${payload.total_latency_ms}ms`,
             ].filter(Boolean).join(" · ");

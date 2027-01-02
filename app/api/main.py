@@ -256,6 +256,81 @@ def get_live_market_snapshot(stock_code: str) -> dict[str, Any]:
     return orch.market_client.get_snapshot(clean)
 
 
+@app.get("/api/market/overview")
+def get_market_overview() -> dict[str, Any]:
+    """Live full-market A-share indices, advance/decline breadth, and Eastmoney sector heat."""
+    orch = get_orchestrator()
+    return orch.market_client.fetch_market_overview()
+
+
+@app.get("/api/market/leaderboard")
+def get_market_leaderboard(
+    sort: Literal["amount", "gainers", "losers", "turnover"] = Query("amount"),
+    limit: int = Query(20, ge=5, le=40),
+) -> dict[str, Any]:
+    """Live full-market A-share leaderboard (turnover amount, gainers, losers, turnover ratio)."""
+    orch = get_orchestrator()
+    items = orch.market_client.fetch_leaderboard(sort=sort, limit=limit)
+    return {"sort": sort, "items": items}
+
+
+@app.get("/api/market/kline/{stock_code}")
+def get_stock_kline(
+    stock_code: str,
+    days: int = Query(120, ge=30, le=250),
+) -> dict[str, Any]:
+    """Forward-adjusted daily OHLCV K-line with MA5/MA10/MA20/MA60 for any A-share stock."""
+    clean = stock_code.strip()
+    if len(clean) != 6 or not clean.isdigit():
+        raise HTTPException(status_code=400, detail="请输入 6 位数字 A 股代码")
+    orch = get_orchestrator()
+    return orch.market_client.fetch_kline(clean, days=days)
+
+
+@app.get("/api/market/announcements")
+def get_global_announcements(
+    keyword: str = Query(default="", max_length=32),
+    category: str = Query(default="", max_length=16),
+    page_size: int = Query(25, ge=5, le=40),
+) -> dict[str, Any]:
+    """Live market-wide A-share official announcements feed."""
+    orch = get_orchestrator()
+    items = orch.market_client.fetch_global_announcements(
+        keyword=keyword, category=category, page_size=page_size
+    )
+    return {"items": items}
+
+
+@app.get("/api/sql/schema")
+def get_sql_schema() -> dict[str, Any]:
+    """Inspect live SQL database tables, columns, row counts, and dynamic query context."""
+    from sqlalchemy import inspect, text
+
+    orch = get_orchestrator()
+    engine = orch.sql_engine.executor.engine
+    insp = inspect(engine)
+    tables: list[dict[str, Any]] = []
+    with engine.connect() as conn:
+        for tname in sorted(insp.get_table_names()):
+            if tname.startswith("sqlite_"):
+                continue
+            cols = [
+                {"name": c["name"], "type": str(c["type"])}
+                for c in insp.get_columns(tname)
+            ]
+            cnt_row = conn.execute(text(f'SELECT COUNT(*) FROM "{tname}"')).scalar()
+            tables.append({"table": tname, "row_count": int(cnt_row or 0), "columns": cols})
+        yr_row = conn.execute(
+            text("SELECT MIN(fiscal_year), MAX(fiscal_year) FROM financial_annual_metrics")
+        ).fetchone()
+    return {
+        "dialect": engine.dialect.name,
+        "tables": tables,
+        "min_year": yr_row[0] if yr_row else None,
+        "max_year": yr_row[1] if yr_row else None,
+    }
+
+
 @app.post("/api/chat", response_model=ChatResponse)
 def chat(req: ChatRequest) -> ChatResponse:
     orch = get_orchestrator()

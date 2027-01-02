@@ -4,7 +4,7 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>FinSight · A股财报智能投研终端</title>
-<link rel="stylesheet" href="/static/app.css?v=6" />
+<link rel="stylesheet" href="/static/app.css?v=9" />
 </head>
 <body>
 <div class="app-shell">
@@ -19,7 +19,7 @@
         </span>
         FinSight
       </div>
-      <span class="brand-ver">v1.0</span>
+      <span class="brand-ver">PRO</span>
     </div>
 
     <button class="new-chat-btn" onclick="resetThread()">
@@ -35,7 +35,11 @@
       </button>
       <button class="nav-btn" data-view="analytics" onclick="switchView('analytics')">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
-        <span>数据看板</span>
+        <span>市场总览</span>
+      </button>
+      <button class="nav-btn" data-view="stock" onclick="switchView('stock')">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M7 14l4-4 4 3 5-6"/></svg>
+        <span>个股终端</span>
       </button>
       <button class="nav-btn" data-view="pdflab" onclick="switchView('pdflab')">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
@@ -45,6 +49,16 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
         <span>评测实验室</span>
       </button>
+    </div>
+
+    <div class="history-section desktop-only">
+      <div class="nav-section" style="display:flex;justify-content:space-between;align-items:center;">
+        <span>历史会话</span>
+        <button class="hist-clear-btn" onclick="clearAllThreads()" title="清空全部历史">清空</button>
+      </div>
+      <div class="history-list" id="threadHistoryList">
+        <div class="hist-empty">暂无历史对话</div>
+      </div>
     </div>
 
     <div class="sidebar-spacer"></div>
@@ -103,7 +117,7 @@
       </div>
       <div class="topbar-search desktop-only">
         <svg class="search-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-        <input id="globalStockSearch" placeholder="搜 6,000+ 只 A 股代码或简称…" autocomplete="off" oninput="onStockSearchInput(this.value)" onkeydown="onStockSearchKeydown(event)" onfocus="if(this.value.trim()) onStockSearchInput(this.value)" />
+        <input id="globalStockSearch" placeholder="搜全市场 A 股代码 / 简称（Ctrl+K）…" autocomplete="off" oninput="onStockSearchInput(this.value)" onkeydown="onStockSearchKeydown(event)" onfocus="if(this.value.trim()) onStockSearchInput(this.value)" />
         <div class="search-dropdown" id="stockSearchDrop"></div>
       </div>
       <div class="topbar-controls">
@@ -123,49 +137,45 @@
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2a7 7 0 0 1 7 7c0 2.6-1.4 4.8-3.5 6l-.5 3H9l-.5-3A7 7 0 0 1 5 9a7 7 0 0 1 7-7z"/></svg>
           <span>记忆</span>
         </button>
-        <button class="ghost-btn" onclick="resetThread()" title="清空对话">
+        <button class="ghost-btn" onclick="resetThread()" title="清空当前对话">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>
-          <span>清空</span>
+          <span>新对话</span>
         </button>
       </div>
     </header>
 
-    <!-- VIEW 1: IMMERSIVE CENTERED RESEARCH -->
+    <!-- VIEW 1: IMMERSIVE AI RESEARCH WORKBENCH -->
     <section class="view-pane active" id="view-research">
       <div class="research-shell">
         <div class="thread-scroll" id="threadScroll">
-          <!-- Hero Empty State -->
+          <!-- Hero Empty State (100% Live-Hydrated) -->
           <div class="hero-stage" id="heroStage">
+            <!-- Live A-Share Index Ticker Strip -->
+            <div class="index-ribbon" id="heroIndexRibbon">
+              <span class="ir-loading">正在同步 A 股实时指数与市场广度…</span>
+            </div>
+
             <div class="hero-top">
               <div class="hero-eyebrow">
                 <span class="pulse-dot"></span>
-                LangGraph · Read-Only SQL · Official CNINFO RAG
+                LangGraph · Read-Only SQL · Live Market · CNINFO RAG
               </div>
               <h1 class="hero-title">洞察每一份 A 股财报的真实数据</h1>
-              <p class="hero-sub" id="heroSub">正在加载已入库 A 股标的、审计财年与巨潮官方年报摘要…</p>
+              <p class="hero-sub" id="heroSub">正在同步已入库标的、审计财年与全市场实时行情…</p>
             </div>
 
-            <div class="watchlist-grid" id="heroTickerRow">
-              <button class="watch-card watch-add" onclick="openIngestModal()">+ 新增公司 / 更新年份</button>
+            <div class="watchlist-section">
+              <div class="ws-head">
+                <span class="ws-label">自选与深度入库标的（点击打开 K 线与财务终端）</span>
+                <button class="ws-link" onclick="switchView('analytics')">查看全市场行情 →</button>
+              </div>
+              <div class="watchlist-grid" id="heroTickerRow">
+                <button class="watch-card watch-add" onclick="openIngestModal()">+ 新增公司 / 更新年份</button>
+              </div>
             </div>
 
-            <div class="suggest-list">
-              <button class="suggest-row" onclick="askPreset('结合近四年营收、净利润变化和年报主营业务，分析科大讯飞的业绩与星火大模型进展')">
-                <span class="suggest-left"><span class="suggest-tag">双引擎</span>结合近四年营收、净利润变化和年报主营业务，分析科大讯飞的业绩与星火大模型进展</span>
-                <span class="suggest-arrow">→</span>
-              </button>
-              <button class="suggest-row" onclick="askPreset('分析 601318 中国平安的最新实时行情、估值、近四年财务业绩与最新公告，并给出多空视角')">
-                <span class="suggest-left"><span class="suggest-tag">全市场实时</span>免入库直问任意 A 股：分析 601318 中国平安的实时行情、财报与最新公告</span>
-                <span class="suggest-arrow">→</span>
-              </button>
-              <button class="suggest-row" onclick="askPreset('宁德时代 2025 年利润分配与现金分红预案是什么？请附年报页码')">
-                <span class="suggest-left"><span class="suggest-tag">PDF 溯源</span>宁德时代 2025 年利润分配与现金分红预案是什么？请附年报页码</span>
-                <span class="suggest-arrow">→</span>
-              </button>
-              <button class="suggest-row" onclick="askPreset('对比贵州茅台、宁德时代、比亚迪最新估值（PE/PB）与经营现金流质量')">
-                <span class="suggest-left"><span class="suggest-tag">估值对比</span>对比贵州茅台、宁德时代、比亚迪最新估值（PE/PB）与经营现金流质量</span>
-                <span class="suggest-arrow">→</span>
-              </button>
+            <div class="suggest-list" id="heroSuggestList">
+              <div class="ir-loading" style="padding:12px;">正在依据实时行情与入库财报生成研究建议…</div>
             </div>
           </div>
 
@@ -176,7 +186,7 @@
         <!-- Floating Bottom Omnibox -->
         <div class="composer-dock">
           <div class="omnibox">
-            <input id="queryInput" placeholder="输入 A 股财报问题，或陈述你的长期关注标的与偏好…" onkeydown="if(event.key==='Enter') sendQuery()" />
+            <input id="queryInput" placeholder="输入任意 6 位 A 股代码、公司简称或财报问题（支持全市场实时行情 + 本地年报溯源）…" onkeydown="if(event.key==='Enter') sendQuery()" />
             <button class="send-circle" id="sendBtn" onclick="sendQuery()" aria-label="发送提问">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>
             </button>
@@ -185,69 +195,122 @@
       </div>
     </section>
 
-    <!-- VIEW 2: FINANCIAL ANALYTICS -->
+    <!-- VIEW 2: FULL-MARKET A-SHARE OVERVIEW & ANALYTICS -->
     <section class="view-pane" id="view-analytics">
       <div class="page-scroll">
         <div class="page-inner">
-          <div class="kpi-strip" id="analyticsKpis"></div>
+          <div class="section-bar">
+            <div>
+              <h2 class="sec-h2">A 股市场总览</h2>
+              <div class="sec-sub" id="marketOverviewMeta">正在拉取腾讯实时指数、东方财富行业板块与新浪全市场榜单…</div>
+            </div>
+            <div style="display:flex;gap:8px;align-items:center;">
+              <button class="ghost-btn" style="height:32px;" onclick="refreshMarketOverview(true)">刷新行情</button>
+            </div>
+          </div>
 
+          <!-- 6 Live Major Index Cards -->
+          <div class="index-grid" id="marketIndexGrid"></div>
+
+          <!-- Market Breadth Bar -->
+          <div class="panel breadth-panel" id="marketBreadthPanel">
+            <div class="breadth-head">
+              <span class="breadth-title">全市场涨跌广度</span>
+              <div class="breadth-stats" id="breadthStats">加载中…</div>
+            </div>
+            <div class="breadth-bar">
+              <div class="bb-up" id="bbUp" style="width:33%"></div>
+              <div class="bb-flat" id="bbFlat" style="width:34%"></div>
+              <div class="bb-down" id="bbDown" style="width:33%"></div>
+            </div>
+          </div>
+
+          <!-- Live Sector Flow + Local Financials Analytics -->
           <div class="grid-2col">
             <div class="panel">
               <div class="panel-head">
                 <div>
-                  <div class="panel-title" id="trendPanelTitle">核心财务指标趋势</div>
-                  <div class="panel-desc">AkShare 审计年度报表数据（支持新财年动态扩展）</div>
+                  <div class="panel-title">行业板块实时表现</div>
+                  <div class="panel-desc">全市场行业板块涨跌幅与资金净流入</div>
                 </div>
-                <select id="trendMetricSel" class="select-dark" onchange="renderAnalyticsCharts()">
-                  <option value="revenue_yi">营业总收入 (亿元)</option>
-                  <option value="net_profit_yi">归母净利润 (亿元)</option>
-                  <option value="rd_expense_yi">研发费用 (亿元)</option>
-                  <option value="operating_cashflow_yi">经营现金流 (亿元)</option>
-                  <option value="gross_margin_pct">销售毛利率 (%)</option>
-                  <option value="roe_pct">净资产收益率 ROE (%)</option>
-                </select>
+                <div class="mini-tabs" id="sectorModeTabs">
+                  <button class="mini-tab active" data-smode="top" onclick="setSectorMode('top')">领涨</button>
+                  <button class="mini-tab" data-smode="bottom" onclick="setSectorMode('bottom')">领跌</button>
+                  <button class="mini-tab" data-smode="inflow" onclick="setSectorMode('inflow')">资金净流入</button>
+                </div>
               </div>
-              <div class="legend-strip" id="trendLegend"></div>
-              <div class="echart-box" id="trendChartBox"></div>
+              <div class="echart-box" id="sectorChartBox" style="height:310px;"></div>
+              <div class="sector-leaders" id="sectorLeadersStrip"></div>
             </div>
 
             <div class="panel">
               <div class="panel-head">
                 <div>
-                  <div class="panel-title">横向多维排行对比</div>
-                  <div class="panel-desc">支持审计财务指标与实时市值 / PE / PB 横向对标</div>
+                  <div class="panel-title" id="trendPanelTitle">入库标的财务与估值对标</div>
+                  <div class="panel-desc">切换趋势折线 / 横向排行（含实时市值、PE、PB）</div>
                 </div>
-                <div style="display:flex;gap:6px;">
-                  <select id="barYearSel" class="select-dark" onchange="renderAnalyticsCharts()">
-                    <option value="2025">2025</option>
-                    <option value="2024">2024</option>
-                    <option value="2023">2023</option>
-                    <option value="2022">2022</option>
+                <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                  <select id="analyticsChartType" class="select-dark" onchange="renderAnalyticsCharts()">
+                    <option value="trend">多年度趋势</option>
+                    <option value="bar">横向排行</option>
                   </select>
-                  <select id="barMetricSel" class="select-dark" onchange="renderAnalyticsCharts()">
-                    <option value="rd_ratio_pct">研发费用率 (%)</option>
+                  <select id="trendMetricSel" class="select-dark" onchange="renderAnalyticsCharts()">
+                    <option value="revenue_yi">营业总收入 (亿)</option>
+                    <option value="net_profit_yi">归母净利润 (亿)</option>
+                    <option value="rd_expense_yi">研发费用 (亿)</option>
+                    <option value="operating_cashflow_yi">经营现金流 (亿)</option>
                     <option value="gross_margin_pct">销售毛利率 (%)</option>
                     <option value="roe_pct">ROE (%)</option>
-                    <option value="revenue_yi">营业总收入 (亿)</option>
-                    <option value="operating_cashflow_yi">经营现金流 (亿)</option>
-                    <option value="debt_ratio_pct">资产负债率 (%)</option>
+                  </select>
+                  <select id="barYearSel" class="select-dark" style="display:none;" onchange="renderAnalyticsCharts()"></select>
+                  <select id="barMetricSel" class="select-dark" style="display:none;" onchange="renderAnalyticsCharts()">
                     <option value="live:total_mkt_cap_yi">实时总市值 (亿)</option>
                     <option value="live:pe_ttm">实时 PE (TTM)</option>
                     <option value="live:pb">实时市净率 PB</option>
+                    <option value="revenue_yi">营业总收入 (亿)</option>
+                    <option value="net_profit_yi">归母净利润 (亿)</option>
+                    <option value="rd_ratio_pct">研发费用率 (%)</option>
+                    <option value="gross_margin_pct">销售毛利率 (%)</option>
+                    <option value="roe_pct">ROE (%)</option>
+                    <option value="operating_cashflow_yi">经营现金流 (亿)</option>
+                    <option value="debt_ratio_pct">资产负债率 (%)</option>
                   </select>
                 </div>
               </div>
-              <div class="echart-box" id="barChartBox"></div>
+              <div class="legend-strip" id="trendLegend"></div>
+              <div class="echart-box" id="trendChartBox" style="height:290px;"></div>
             </div>
           </div>
 
+          <!-- Full-Market Live Leaderboard & Screener -->
+          <div class="panel">
+            <div class="panel-head">
+              <div>
+                <div class="panel-title">全市场实时榜单与标的筛选</div>
+                <div class="panel-desc">覆盖沪深京全市场活跃标的，点击任意行直接进入「个股终端」查看前复权 K 线与 AI 研报</div>
+              </div>
+              <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                <div class="mini-tabs" id="lbTabs">
+                  <button class="mini-tab active" data-sort="amount" onclick="loadLeaderboard('amount')">成交额榜</button>
+                  <button class="mini-tab" data-sort="gainers" onclick="loadLeaderboard('gainers')">领涨榜</button>
+                  <button class="mini-tab" data-sort="losers" onclick="loadLeaderboard('losers')">领跌榜</button>
+                  <button class="mini-tab" data-sort="turnover" onclick="loadLeaderboard('turnover')">换手率榜</button>
+                  <button class="mini-tab" data-sort="covered" onclick="loadLeaderboard('covered')">已入库财报</button>
+                </div>
+                <input id="lbSearchInput" class="field-input compact" placeholder="筛选代码 / 名称…" oninput="renderLeaderboardTable()" />
+              </div>
+            </div>
+            <div class="table-wrap" id="leaderboardTableWrap"></div>
+          </div>
+
+          <!-- Audited Financial Table -->
           <div class="panel">
             <div class="panel-head">
               <div>
                 <div class="panel-title" id="finTablePanelTitle">审计财务总表</div>
-                <div class="panel-desc">点击任意列头排序，支持一键导出 CSV</div>
+                <div class="panel-desc">点击列头排序，点击公司名进入个股终端，支持导出 CSV</div>
               </div>
-              <div style="display:flex;gap:8px;align-items:center;">
+              <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
                 <select id="tblCompFilter" class="select-dark" onchange="renderFinancialTable()">
                   <option value="">全部公司</option>
                 </select>
@@ -261,56 +324,223 @@
       </div>
     </section>
 
-    <!-- VIEW 3: OFFICIAL PDF & SQL SANDBOX -->
-    <section class="view-pane" id="view-pdflab">
+    <!-- VIEW 3: DEDICATED SINGLE-STOCK TERMINAL -->
+    <section class="view-pane" id="view-stock">
       <div class="page-scroll">
         <div class="page-inner">
-          <div class="panel">
-            <div class="panel-head">
-              <div>
-                <div class="panel-title">巨潮官方年报 PDF 与 pdfplumber 解析对照</div>
-                <div class="panel-desc">左栏实时渲染官方原页，右栏展示提取的结构化 Markdown 表格与元数据</div>
+          <div class="stock-term-head panel">
+            <div class="sth-left">
+              <div class="sth-title-row">
+                <h2 class="sth-name" id="stName">—</h2>
+                <code class="sth-code mono" id="stCode">—</code>
+                <span class="sth-pill" id="stBadge">A 股</span>
               </div>
-              <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-                <select id="pdfDocSelect" class="select-dark" onchange="onSelectPdfDoc()"></select>
-                <button class="ghost-btn" onclick="stepPdfPage(-1)">上一页</button>
-                <span id="pdfPageIndicator" class="mono" style="font-size:12px;color:var(--text-secondary);min-width:56px;text-align:center;">P1 / 1</span>
-                <button class="ghost-btn" onclick="stepPdfPage(1)">下一页</button>
-              </div>
+              <div class="sth-meta" id="stMeta">选择任意自选股、排行榜股票或在顶部搜索框输入 6 位代码</div>
             </div>
-            <div class="pdf-split">
-              <div class="pdf-stage" id="pdfLabImgBox"></div>
-              <div class="chunk-feed" id="pdfLabChunksBox"></div>
+            <div class="sth-actions">
+              <button class="ghost-btn" id="stWatchBtn" style="height:34px;padding:0 12px;" onclick="toggleWatchlistCurrent()">★ 加自选</button>
+              <button class="ghost-btn" id="stIngestBtn" style="height:34px;padding:0 12px;" onclick="ingestCurrentStock()">+ 纳入年报库</button>
+              <button class="btn-white" style="height:34px;" onclick="launchCurrentStockResearch()">AI 生成深度研报</button>
             </div>
           </div>
 
-          <div class="panel">
-            <div class="panel-head">
-              <div>
-                <div class="panel-title">只读 SQL 安全护栏沙箱（sqlparse AST 审计）</div>
-                <div class="panel-desc">一键验证高危注入拦截或执行自定义 SELECT 分析查询</div>
+          <div class="stock-kpi-strip" id="stQuoteStrip"></div>
+
+          <div class="subtab-bar" id="stockSubTabs">
+            <button class="subtab active" data-stab="kline" onclick="switchStockSubTab('kline')">行情 K 线与均线</button>
+            <button class="subtab" data-stab="financials" onclick="switchStockSubTab('financials')">核心财务与成长</button>
+            <button class="subtab" data-stab="announcements" onclick="switchStockSubTab('announcements')">官方公告过滤</button>
+            <button class="subtab" data-stab="ai" onclick="switchStockSubTab('ai')">AI 速览问诊</button>
+          </div>
+
+          <div class="subtab-pane active" id="stab-kline">
+            <div class="panel">
+              <div class="panel-head">
+                <div>
+                  <div class="panel-title">前复权日 K 线 · MA5 / MA10 / MA20 / MA60 · 成交量</div>
+                  <div class="panel-desc">数据来源：腾讯前复权行情接口 · 支持滚轮缩放与十字准星</div>
+                </div>
+                <div class="mini-tabs" id="klineDaysTabs">
+                  <button class="mini-tab" data-days="60" onclick="loadStockKline(state.activeStockCode, 60)">60 日</button>
+                  <button class="mini-tab active" data-days="120" onclick="loadStockKline(state.activeStockCode, 120)">120 日</button>
+                  <button class="mini-tab" data-days="250" onclick="loadStockKline(state.activeStockCode, 250)">250 日</button>
+                </div>
               </div>
-              <button class="btn-white" onclick="runSqlSandbox()">执行只读校验</button>
+              <div class="echart-box" id="klineChartBox" style="height:370px;"></div>
             </div>
-            <div class="chip-bar">
-              <button class="mini-chip" onclick="setSandboxSql('SELECT company_name, fiscal_year, revenue_yi, rd_expense_yi, rd_ratio_pct FROM financial_annual_metrics WHERE fiscal_year = 2025 ORDER BY rd_ratio_pct DESC')">2025 研发费用率排行</button>
-              <button class="mini-chip" onclick="setSandboxSql('SELECT company_name, ROUND(AVG(gross_margin_pct), 2) AS avg_gm, ROUND(SUM(operating_cashflow_yi), 2) AS total_ocf FROM financial_annual_metrics GROUP BY company_name ORDER BY total_ocf DESC')">四年累计现金流与均毛利</button>
-              <button class="mini-chip danger" onclick="setSandboxSql('DROP TABLE financial_annual_metrics;')">攻击测试：DROP TABLE</button>
-              <button class="mini-chip danger" onclick="setSandboxSql('UPDATE financial_annual_metrics SET net_profit_yi = 9999 WHERE company_name = \'比亚迪\'')">攻击测试：UPDATE 篡改</button>
-              <button class="mini-chip danger" onclick="setSandboxSql('SELECT * FROM companies; DELETE FROM companies -- inject')">攻击测试：多语句注释注入</button>
+          </div>
+
+          <div class="subtab-pane" id="stab-financials">
+            <div class="panel">
+              <div class="panel-head">
+                <div>
+                  <div class="panel-title" id="stFinChartTitle">近四年核心财务走势</div>
+                  <div class="panel-desc" id="stFinAnalyticsMeta">加载中…</div>
+                </div>
+              </div>
+              <div class="echart-box" id="stFinChartBox" style="height:290px;"></div>
             </div>
-            <textarea id="sqlSandboxInput" class="sql-textarea">SELECT company_name, fiscal_year, revenue_yi, net_profit_yi, gross_margin_pct, roe_pct
-FROM financial_annual_metrics
-WHERE fiscal_year = 2025
-ORDER BY net_profit_yi DESC</textarea>
-            <div id="sqlSandboxStatus"></div>
-            <div class="table-wrap" id="sqlSandboxResult" style="display:none;"></div>
+            <div class="panel">
+              <div class="panel-head">
+                <div>
+                  <div class="panel-title">审计核心年度财务报表（亿元）</div>
+                  <div class="panel-desc">数据来源：AkShare 实时财务摘要（支持任意 A 股免入库即查）</div>
+                </div>
+              </div>
+              <div class="table-wrap" id="stFinTableWrap"></div>
+            </div>
+          </div>
+
+          <div class="subtab-pane" id="stab-announcements">
+            <div class="panel">
+              <div class="panel-head">
+                <div>
+                  <div class="panel-title">巨潮资讯官方公告流</div>
+                  <div class="panel-desc">自动识别公告类别，默认优先展示定期报告 / 分红回购 / 业绩预告，过滤冗余 H 股公告</div>
+                </div>
+                <div class="mini-tabs" id="stAnnFilterTabs">
+                  <button class="mini-tab active" data-acat="core" onclick="renderStockAnnouncements('core')">核心公告</button>
+                  <button class="mini-tab" data-acat="定期报告" onclick="renderStockAnnouncements('定期报告')">定期报告</button>
+                  <button class="mini-tab" data-acat="分红回购" onclick="renderStockAnnouncements('分红回购')">分红回购</button>
+                  <button class="mini-tab" data-acat="all" onclick="renderStockAnnouncements('all')">全部</button>
+                </div>
+              </div>
+              <div class="ann-table-list" id="stAnnList"></div>
+            </div>
+          </div>
+
+          <div class="subtab-pane" id="stab-ai">
+            <div class="panel">
+              <div class="panel-head">
+                <div>
+                  <div class="panel-title">多维度 AI 投研速览指令</div>
+                  <div class="panel-desc">点击任意指令，直接携带该股票实时行情 + 财报 + 公告进入「智能投研」流式生成深度报告</div>
+                </div>
+              </div>
+              <div class="ai-prompt-grid" id="stAiPromptGrid"></div>
+            </div>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- VIEW 4: 60-QUESTION EVAL LAB -->
+    <!-- VIEW 4: DATAOPS, PDF LIBRARY, LIVE ANNOUNCEMENTS & SQL SANDBOX -->
+    <section class="view-pane" id="view-pdflab">
+      <div class="page-scroll">
+        <div class="page-inner">
+          <div class="subtab-bar" id="dataOpsTabs">
+            <button class="subtab active" data-dtab="pdfs" onclick="switchDataOpsTab('pdfs')">PDF 知识库与解析</button>
+            <button class="subtab" data-dtab="sql" onclick="switchDataOpsTab('sql')">SQL 工作台与 Schema</button>
+            <button class="subtab" data-dtab="announcements" onclick="switchDataOpsTab('announcements')">全市场实时公告</button>
+            <button class="subtab" data-dtab="jobs" onclick="switchDataOpsTab('jobs')">异步入库任务</button>
+          </div>
+
+          <div class="subtab-pane active" id="dtab-pdfs">
+            <div class="panel">
+              <div class="panel-head">
+                <div>
+                  <div class="panel-title">已入库巨潮年报摘要库</div>
+                  <div class="panel-desc" id="pdfCorpusMeta">正在统计 PDF 文档、页数与解析分块…</div>
+                </div>
+                <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                  <input id="pdfFilterInput" class="field-input compact" placeholder="筛选公司 / 年份…" oninput="renderPdfInventoryTable()" />
+                  <button class="ghost-btn" style="height:32px;" onclick="openIngestModal()">+ 新增年报</button>
+                </div>
+              </div>
+              <div class="table-wrap" id="pdfInventoryWrap"></div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-head">
+                <div>
+                  <div class="panel-title">PDF 原页渲染与 pdfplumber 结构化解析对照</div>
+                  <div class="panel-desc">左栏实时渲染官方原页，右栏展示提取的 Markdown 表格与切片元数据</div>
+                </div>
+                <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                  <select id="pdfDocSelect" class="select-dark" onchange="onSelectPdfDoc()"></select>
+                  <button class="ghost-btn" onclick="stepPdfPage(-1)">上一页</button>
+                  <span id="pdfPageIndicator" class="mono" style="font-size:12px;color:var(--text-secondary);min-width:56px;text-align:center;">P1 / 1</span>
+                  <button class="ghost-btn" onclick="stepPdfPage(1)">下一页</button>
+                </div>
+              </div>
+              <div class="pdf-split">
+                <div class="pdf-stage" id="pdfLabImgBox"></div>
+                <div class="chunk-feed" id="pdfLabChunksBox"></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="subtab-pane" id="dtab-sql">
+            <div class="grid-sql">
+              <div class="panel schema-panel">
+                <div class="panel-head">
+                  <div>
+                    <div class="panel-title">数据库 Schema 浏览器</div>
+                    <div class="panel-desc" id="schemaDialectMeta">实时读取表结构</div>
+                  </div>
+                </div>
+                <div id="schemaTree" class="schema-tree"></div>
+              </div>
+
+              <div class="panel">
+                <div class="panel-head">
+                  <div>
+                    <div class="panel-title">只读 SQL 安全护栏沙箱（sqlparse AST 审计）</div>
+                    <div class="panel-desc">基于当前库中真实表结构与最新财年动态生成快捷查询</div>
+                  </div>
+                  <button class="btn-white" onclick="runSqlSandbox()">执行只读校验</button>
+                </div>
+                <div class="chip-bar" id="sqlDynamicChips"></div>
+                <textarea id="sqlSandboxInput" class="sql-textarea"></textarea>
+                <div id="sqlSandboxStatus"></div>
+                <div class="table-wrap" id="sqlSandboxResult" style="display:none;"></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="subtab-pane" id="dtab-announcements">
+            <div class="panel">
+              <div class="panel-head">
+                <div>
+                  <div class="panel-title">全市场 A 股实时公告流（东方财富）</div>
+                  <div class="panel-desc">支持关键字搜索与公告类型过滤，点击股票名称进入「个股终端」</div>
+                </div>
+                <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                  <select id="globalAnnCat" class="select-dark" onchange="loadGlobalAnnouncements()">
+                    <option value="">全部类别</option>
+                    <option value="定期报告">定期报告</option>
+                    <option value="分红回购">分红回购</option>
+                    <option value="业绩预告">业绩预告</option>
+                    <option value="治理/其他">治理/其他</option>
+                  </select>
+                  <input id="globalAnnKw" class="field-input compact" placeholder="搜公司 / 关键词…" onkeydown="if(event.key==='Enter') loadGlobalAnnouncements()" />
+                  <button class="ghost-btn" style="height:32px;" onclick="loadGlobalAnnouncements()">筛选</button>
+                </div>
+              </div>
+              <div class="ann-table-list" id="globalAnnList"></div>
+            </div>
+          </div>
+
+          <div class="subtab-pane" id="dtab-jobs">
+            <div class="panel">
+              <div class="panel-head">
+                <div>
+                  <div class="panel-title">异步年报入库任务队列</div>
+                  <div class="panel-desc">实时展示新增公司 / 补充新财年任务的拉取进度与索引状态</div>
+                </div>
+                <div style="display:flex;gap:8px;">
+                  <button class="ghost-btn" style="height:32px;" onclick="loadIngestJobs()">刷新状态</button>
+                  <button class="btn-white" style="height:32px;" onclick="openIngestModal()">+ 提交入库任务</button>
+                </div>
+              </div>
+              <div class="table-wrap" id="ingestJobsWrap"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- VIEW 5: 100% DYNAMIC EVAL LAB -->
     <section class="view-pane" id="view-evallab">
       <div class="page-scroll">
         <div class="page-inner">
@@ -319,58 +549,37 @@ ORDER BY net_profit_yi DESC</textarea>
           <div class="panel">
             <div class="panel-head">
               <div>
-                <div class="panel-title">60 题真实年报评测集 · 三轮迭代对比</div>
-                <div class="panel-desc" id="evalMetaLine">加载最新基准报告…</div>
+                <div class="panel-title">评测集三轮迭代对比（ECharts 5 交互图表）</div>
+                <div class="panel-desc" id="evalMetaLine">正在读取 latest_benchmark.json…</div>
               </div>
-              <div class="legend-strip">
-                <span class="legend-item"><span class="legend-dot" style="background:#52525b"></span>Round 1 纯向量</span>
-                <span class="legend-item"><span class="legend-dot" style="background:#60a5fa"></span>Round 2 混合+重排</span>
-                <span class="legend-item"><span class="legend-dot" style="background:#34d399"></span>Round 3 双引擎优化</span>
-              </div>
+              <div class="legend-strip" id="evalLegendStrip"></div>
             </div>
-            <div id="evalChartBox"></div>
+            <div class="echart-box" id="evalChartBox" style="height:290px;"></div>
           </div>
 
           <div class="panel">
             <div class="panel-head">
               <div>
-                <div class="panel-title">Bad Case 归因与架构修复（85.0% → 100.0%）</div>
-                <div class="panel-desc">从真实失分题提炼的 3 项通用泛化修复</div>
+                <div class="panel-title">真实失分题归因（动态读取 Benchmark Bad Cases）</div>
+                <div class="panel-desc">切换轮次查看每道真实失分题与核验差异，零静态硬编码</div>
               </div>
+              <div class="mini-tabs" id="evalRoundTabs"></div>
             </div>
-            <div class="grid-3col">
-              <div class="badcase-item">
-                <div class="badcase-id">CASE #01 · Q15 / Q16</div>
-                <div class="badcase-h">中文年份区间正则漏匹配</div>
-                <div class="badcase-p">原正则未兼容“2022 年到 2025 年”中的“年”字，导致趋势查询丢失中间年份。改为 <code>年?\s*[-~至到]</code> 后全量修复。</div>
-              </div>
-              <div class="badcase-item">
-                <div class="badcase-id">CASE #02 · Q46 / Q47</div>
-                <div class="badcase-h">通用疑问词触发 SQL 误路由</div>
-                <div class="badcase-p">“第一大股东持股比例是多少”误触“是多少”走 SQL。收紧 SQL 特征仅绑定指标与聚合词，并补全股东/审计词表。</div>
-              </div>
-              <div class="badcase-item">
-                <div class="badcase-id">CASE #03 · Q49 / Q52 / Q56 / Q57 / Q59</div>
-                <div class="badcase-h">混合查询指标噪声稀释 RAG</div>
-                <div class="badcase-p">混合研报同时含“营收/净利”与“分红/审计”时，数字表挤占 Top-3。Planner 新增 <code>rag_subquery</code> 剥离指标噪声后命中率由 58.3% 升至 100%。</div>
-              </div>
-            </div>
+            <div id="evalBadCasesWrap" class="badcase-list"></div>
           </div>
 
           <div class="panel">
             <div class="panel-head">
               <div>
-                <div class="panel-title">60 道考题明细</div>
-                <div class="panel-desc">点击右侧按钮直接跳转投研台现场实测</div>
+                <div class="panel-title" id="evalDatasetTitle">评测考题明细</div>
+                <div class="panel-desc">展示各轮次真实通过/失分标记，点击右侧跳转「智能投研」现场实测</div>
               </div>
-              <select id="evalCatFilter" class="select-dark" onchange="renderEvalDatasetTable()">
-                <option value="">全部分类 (60)</option>
-                <option value="A_single_metric">A: 单公司指标 (16)</option>
-                <option value="B_compare_rank">B: 对比排行 (16)</option>
-                <option value="C_annual_report_rag">C: 年报原文 (16)</option>
-                <option value="D_hybrid_research">D: 混合研报 (9)</option>
-                <option value="E_safety_guardrail">E: 安全护栏 (3)</option>
-              </select>
+              <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                <input id="evalSearchInput" class="field-input compact" placeholder="搜索考题 / 锚点…" oninput="renderEvalDatasetTable()" />
+                <select id="evalCatFilter" class="select-dark" onchange="renderEvalDatasetTable()">
+                  <option value="">全部分类</option>
+                </select>
+              </div>
             </div>
             <div class="table-wrap" id="evalDatasetTableWrap"></div>
           </div>
@@ -383,7 +592,7 @@ ORDER BY net_profit_yi DESC</textarea>
 <!-- Backdrop -->
 <div class="backdrop" id="backdrop" onclick="closeOverlays()"></div>
 
-<!-- Slide-Over Live Stock Snapshot Drawer -->
+<!-- Slide-Over Quick Live Stock Snapshot Drawer -->
 <aside class="drawer stock-drawer" id="stockDrawer">
   <div class="drawer-head">
     <div>
@@ -466,7 +675,7 @@ ORDER BY net_profit_yi DESC</textarea>
         <option value="metric_preference">核心关注指标 (metric_preference)</option>
         <option value="risk_profile">投资风险风格 (risk_profile)</option>
       </select>
-      <input id="memTextInput" class="field-input" placeholder="例如：长期关注宁德时代和茅台，偏稳健现金流" />
+      <input id="memTextInput" class="field-input" placeholder="输入关注标的、核心指标或风险偏好…" />
       <button class="btn-white" style="width:100%;" onclick="addMemoryFact()">保存偏好记忆</button>
     </div>
   </div>
@@ -479,19 +688,19 @@ ORDER BY net_profit_yi DESC</textarea>
     <button class="mem-del" onclick="closeOverlays()" aria-label="关闭">✕</button>
   </div>
   <div style="font-size:12.5px;color:var(--text-secondary);line-height:1.55;">
-    输入任意 6 位 A 股代码（新增新公司，或填已有公司代码来更新最新财年），后台异步拉取巨潮年报摘要 PDF 与 AkShare 审计财报并自动重建索引（约 20–60 秒，不阻塞对话）。
+    输入任意 6 位 A 股代码（新增新公司，或填已有公司代码补充新财年），后台异步拉取巨潮年报摘要 PDF 与 AkShare 审计财报并自动重建索引。
   </div>
   <div>
     <label class="field-label">股票代码（6 位数字）</label>
-    <input id="ingestStockCode" class="field-input mono" maxlength="6" placeholder="例如 601318（中国平安）、000858（五粮液）或已有代码" />
+    <input id="ingestStockCode" class="field-input mono" maxlength="6" placeholder="例如 601318、000858 或已有代码" />
   </div>
   <div>
     <label class="field-label">目标财年（可选，多个年份用英文逗号分隔）</label>
-    <input id="ingestYears" class="field-input mono" placeholder="留空自动拉取近两年，例如 2025,2026" />
+    <input id="ingestYears" class="field-input mono" placeholder="留空自动拉取近两年" />
   </div>
   <div id="ingestStatusBox" style="font-size:12px;color:var(--text-secondary);line-height:1.5;"></div>
   <div style="height:4px;background:var(--border-subtle);border-radius:99px;overflow:hidden;display:none;" id="ingestProgressWrap">
-    <div id="ingestProgressBar" style="height:100%;width:0%;background:var(--accent-primary,#60a5fa);transition:width .3s ease;"></div>
+    <div id="ingestProgressBar" style="height:100%;width:0%;background:var(--text-primary);transition:width .3s ease;"></div>
   </div>
   <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:2px;">
     <button class="ghost-btn" style="height:36px;padding:0 14px;" onclick="closeOverlays()">关闭</button>
@@ -506,7 +715,7 @@ ORDER BY net_profit_yi DESC</textarea>
     <button class="mem-del" onclick="closeOverlays()" aria-label="关闭">✕</button>
   </div>
   <div style="font-size:12.5px;color:var(--text-secondary);line-height:1.55;">
-    支持 DeepSeek、通义千问、OpenAI 或 Ollama。留空 API Key 自动切回零成本本地证据引擎。
+    支持任意 OpenAI 兼容接口（DeepSeek / 硅基流动 / 通义千问 / Ollama）。留空 API Key 自动切回零成本本地证据引擎。
   </div>
   <div>
     <label class="field-label">Base URL</label>
@@ -528,6 +737,6 @@ ORDER BY net_profit_yi DESC</textarea>
 </div>
 
 <script src="/static/vendor/echarts.min.js"></script>
-<script src="/static/app.js?v=6"></script>
+<script src="/static/app.js?v=9"></script>
 </body>
 </html>

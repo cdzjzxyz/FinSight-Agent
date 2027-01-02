@@ -422,4 +422,12 @@ def test_ingest_manager_uses_settings_database_url_and_live_market_dual_track(tm
     assert hits[0]["stock_code"] == "000001"  # prefix match ranks ahead of substring match
     assert mc.search_stocks("601318", allow_network=False)[0]["company_name"] == "中国平安"
 
+    # Verify announcement classification deprioritizes noisy H-share notices
+    from app.market.live_tools import classify_announcement
+
+    assert classify_announcement("2025年年度报告摘要") == "定期报告"
+    assert classify_announcement("关于2025年度利润分配预案的公告") == "分红回购"
+    assert classify_announcement("2025年业绩预告") == "业绩预告"
+    assert classify_announcement("中国平安H股公告") == "H股/海外"
+
 

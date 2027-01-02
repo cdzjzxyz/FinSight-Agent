@@ -258,3 +258,69 @@ def test_true_sse_streaming_emits_nodes_and_real_llm_stream_tokens(monkeypatch):
     assert "722.01 亿元" in raw_sse
     assert "event: done" in raw_sse
 
+
+def test_dynamic_company_and_future_year_support(tmp_path: Path):
+    """Verify newly ingested companies (e.g. 五粮液) and future fiscal years (2026-2027) work without hardcoding."""
+    from app.agent.graph import FinSightAgentOrchestrator
+    from app.memory import long_term_memory
+    from app.schemas import ChatRequest
+    from app.sql.text_to_sql import COMPANY_ALIASES, extract_years
+
+    orig_aliases = dict(COMPANY_ALIASES)
+    orig_known = list(long_term_memory.KNOWN_COMPANIES)
+    try:
+        db_path = tmp_path / "dynamic_future.db"
+        seed_sqlite_from_init_sql(sqlite_path=db_path)
+        conn = sqlite3.connect(str(db_path))
+        try:
+            conn.execute(
+                "INSERT INTO companies (stock_code, company_name, full_name, exchange, industry, headquarters) "
+                "VALUES ('000858', '五粮液', '宜宾五粮液股份有限公司', 'SZSE', '白酒与食品饮料', '四川宜宾')"
+            )
+            conn.execute(
+                "INSERT INTO financial_annual_metrics (stock_code, company_name, fiscal_year, revenue_yi, net_profit_yi) "
+                "VALUES ('000858', '五粮液', 2027, 1088.50, 398.20)"
+            )
+            conn.execute(
+                "INSERT INTO financial_annual_metrics (stock_code, company_name, fiscal_year, revenue_yi, net_profit_yi) "
+                "VALUES ('600519', '贵州茅台', 2027, 1950.00, 910.00)"
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+        # Verify year extraction supports future ranges & relative windows
+        assert extract_years("2025年到2027年") == [2025, 2026, 2027]
+        assert extract_years("近三年", available_years=[2022, 2023, 2024, 2025, 2027]) == [2024, 2025, 2027]
+
+        settings = Settings(
+            database_url=f"sqlite:///{db_path.as_posix()}",
+            chroma_persist_dir=str(tmp_path / "chroma_dyn"),
+            memory_db_path=str(tmp_path / "mem_dyn.db"),
+            pdf_dir=str(tmp_path / "pdfs_dyn"),
+            llm_api_key="",
+        )
+        orch = FinSightAgentOrchestrator(settings=settings)
+
+        # 1. Newly ingested company (formerly in UNCOVERED_ENTITY_RE) + 2027 future year must route cleanly to SQL
+        r_new = orch.run(ChatRequest(query="五粮液 2027 年营业总收入是多少亿元？", use_cache=False))
+        assert r_new.intent == "sql_only"
+        assert r_new.sql_result is not None and r_new.sql_result.success
+        assert "1088.5" in r_new.answer
+
+        # 2. Cross-company ranking with no explicit year defaults to latest DB year (2027, not hardcoded 2025)
+        r_rank = orch.run(ChatRequest(query="营业总收入排名最高的是哪家？", use_cache=False))
+        assert r_rank.sql_result is not None and "2027" in r_rank.sql_result.sql
+        assert "1950" in r_rank.answer
+
+        # 3. Truly uncovered company still triggers anti-hallucination guardrail & lists dynamic DB scope
+        r_oos = orch.run(ChatRequest(query="特斯拉 2027 年营收是多少？", use_cache=False))
+        assert r_oos.intent == "out_of_scope"
+        assert "五粮液（000858）" in r_oos.answer
+        assert "2027" in r_oos.answer
+    finally:
+        COMPANY_ALIASES.clear()
+        COMPANY_ALIASES.update(orig_aliases)
+        long_term_memory.KNOWN_COMPANIES[:] = orig_known
+
+

@@ -17,6 +17,7 @@ import threading
 import time
 import uuid
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
 
@@ -406,9 +407,11 @@ class CompanyIngestManager:
         run_async: bool = True,
     ) -> IngestJob:
         code = validate_stock_code(stock_code)
-        target_years = sorted({y for y in (years or [2024, 2025]) if 2020 <= y <= 2026})
+        max_year = datetime.now().year
+        default_years = [max_year - 2, max_year - 1]
+        target_years = sorted({y for y in (years or default_years) if 2015 <= y <= max_year})
         if not target_years:
-            target_years = [2024, 2025]
+            target_years = default_years
 
         with self._lock:
             for existing in self._jobs.values():
@@ -454,7 +457,9 @@ class CompanyIngestManager:
                     f"正在拉取 {company['company_name']} 审计财务报表...",
                     company_name=company["company_name"],
                 )
-                metric_years = sorted(set(job.years) | {2022, 2023, 2024, 2025})
+                min_metric_year = min(2022, min(job.years))
+                max_metric_year = max(max(job.years), 2025)
+                metric_years = list(range(min_metric_year, max_metric_year + 1))
                 metrics = fetch_company_metrics_akshare(company, metric_years)
                 inserted_rows = upsert_company_and_metrics(self.db_path, company, metrics)
 

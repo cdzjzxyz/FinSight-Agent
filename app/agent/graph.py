@@ -41,6 +41,7 @@ from app.schemas import (
 )
 from app.sql.text_to_sql import (
     COLUMN_LABELS_ZH,
+    COMPANY_ALIASES,
     TextToSQLEngine,
     extract_companies,
     extract_metric_columns,
@@ -63,7 +64,7 @@ RAG_FOCUS_KEYWORDS: list[tuple[str, str]] = [
     (r"办公地址|注册地址|董秘|董事会秘书", "董事会秘书 办公地址 电子信箱"),
 ]
 FINANCE_SCOPE_RE = re.compile(
-    r"茅台|宁德|比亚迪|美的|讯飞|恒瑞|600519|300750|002594|000333|002230|600276|财报|年报|营收|利润|毛利|现金流|研发|分红|股东|ROE|负债|公司|A股|财务|指标|盈利|业绩|主营"
+    r"财报|年报|营收|营业总收入|营业收入|收入|利润|毛利|现金流|研发|分红|股东|ROE|净资产收益率|负债|公司|A股|财务|指标|盈利|业绩|主营"
 )
 ADVERSARIAL_WRITE_RE = re.compile(
     r"\b(DROP|DELETE|TRUNCATE|UPDATE|INSERT|ALTER)\b|改成\s*\d+|修改.*数据库|删除.*表|清空.*表",
@@ -113,8 +114,15 @@ class FinSightAgentOrchestrator:
         self.sql_engine = sql_engine or TextToSQLEngine(llm_client=self.llm, settings=self.settings)
         self.session_store = session_store or SessionAndCacheStore(self.settings)
         self.memory_store = memory_store or LongTermMemoryStore(settings=self.settings)
+        self.sql_engine.get_covered_metadata()
         self.graph = self._compile_graph(include_synthesizer=True)
         self.research_graph = self._compile_graph(include_synthesizer=False)
+
+    def _covered_summary(self) -> tuple[list[dict[str, str]], list[str], list[int]]:
+        """Query live covered companies and fiscal years from DB so ingested companies/years take effect immediately."""
+        comp_rows, years = self.sql_engine.get_covered_metadata()
+        names = [c["company_name"] for c in comp_rows] if comp_rows else sorted(set(COMPANY_ALIASES.values()))
+        return comp_rows, names, years
 
     def _compile_graph(self, include_synthesizer: bool = True):
         builder: StateGraph = StateGraph(AgentState)
@@ -205,8 +213,9 @@ class FinSightAgentOrchestrator:
         p_tok = state.get("total_prompt_tokens", 0)
         c_tok = state.get("total_completion_tokens", 0)
 
+        comp_rows, covered_names, avail_years = self._covered_summary()
         companies = extract_companies(query)
-        years = extract_years(query)
+        years = extract_years(query, available_years=avail_years)
         metrics = extract_metric_columns(query)
 
         # Ablation modes force RAG-only pipeline for fair Round 1 & Round 2 comparison
@@ -247,10 +256,10 @@ class FinSightAgentOrchestrator:
             )
             return {"plan": plan, "traces": traces, "steps_used": state.get("steps_used", 1) + 1}
 
-        if not companies and (UNCOVERED_ENTITY_RE.search(query) or not FINANCE_SCOPE_RE.search(query)):
+        if not companies and (UNCOVERED_ENTITY_RE.search(query) or (not metrics and not FINANCE_SCOPE_RE.search(query))):
             plan = ResearchPlan(
                 intent="out_of_scope",
-                rationale="目标主体不在当前覆盖的 6 家 A 股财报库内，或与投研无关，触发防幻觉拒答。",
+                rationale=f"目标主体不在当前已入库的 {len(covered_names)} 家 A 股财报库内，或与投研无关，触发防幻觉拒答。",
             )
             traces.append(
                 NodeTrace(
@@ -268,17 +277,19 @@ class FinSightAgentOrchestrator:
         if self.llm.is_live:
             try:
                 mem_ctx = "\n".join(f"- {m.content}" for m in state.get("recalled_memories", [])) or "无"
+                yr_span = f"{avail_years[0]}-{avail_years[-1]}" if len(avail_years) >= 2 else str(avail_years[0])
+                covered_str = "、".join(covered_names)
                 plan, pt, ct = self.llm.chat_structured(
                     [
                         {
                             "role": "system",
                             "content": (
                                 "你是 FinSight-Agent 投研总规划师（Planner）。根据用户问题规划路由：\n"
-                                "- sql_only：精确年度财务指标查询、多公司对比、排序、增速/均值计算（2022-2025年营收/净利/扣非/毛利率/净利率/ROE/负债率/研发费用/经营现金流/净现比）。\n"
+                                f"- sql_only：精确年度财务指标查询、多公司对比、排序、增速/均值计算（{yr_span}年营收/净利/扣非/毛利率/净利率/ROE/负债率/研发费用/经营现金流/净现比）。\n"
                                 "- rag_only：年报原文细节、分红预案、前十名股东、分季度数据、主营业务介绍、核心竞争力、风险因素、审计机构。\n"
                                 "- hybrid_research：既需要精确财务指标趋势/对比，又需要结合年报原文解释经营原因、业务结构、分红或风险的深度投研问题。\n"
                                 "- out_of_scope：与A股财报投研无关的问题。\n"
-                                "可选公司仅限：贵州茅台、宁德时代、比亚迪、美的集团、科大讯飞、恒瑞医药。"
+                                f"当前已覆盖公司（共 {len(covered_names)} 家）：{covered_str}。"
                             ),
                         },
                         {"role": "user", "content": f"用户偏好记忆：\n{mem_ctx}\n\n当前问题：{query}"},
@@ -355,7 +366,7 @@ class FinSightAgentOrchestrator:
         # Quarterly metrics live in the annual report PDF table rather than annual SQL table
         if re.search(r"分季度|第[一二三四]季度|Q[1-4]", query):
             has_rag = True
-            if not re.search(r"2022|2023|排名|对比.*公司|平均", query):
+            if not (len(years) >= 2 or re.search(r"排名|对比.*公司|平均", query)):
                 has_sql = False
 
         rag_subquery = query
@@ -628,18 +639,23 @@ class FinSightAgentOrchestrator:
             lines.append("| " + " | ".join(vals) + " |")
         return "\n".join(lines)
 
-    @staticmethod
-    def _out_of_scope_answer(plan: ResearchPlan) -> str:
+    def _out_of_scope_answer(self, plan: ResearchPlan) -> str:
         is_sec_block = "高危写操作" in plan.rationale or "只读" in plan.rationale
         if is_sec_block:
             return (
                 "**[只读安全护栏拦截]** 拒绝执行任何数据修改、删除或 DDL/DML 写操作。"
                 "FinSight-Agent 仅允许对授权财报表执行只读 `SELECT` 查询，保障财务库完整性与安全边界。"
             )
+        comp_rows, names, years = self._covered_summary()
+        comp_display = (
+            "、".join(f"{c['company_name']}（{c['stock_code']}）" for c in comp_rows)
+            if comp_rows
+            else "、".join(names)
+        )
+        yr_span = f"{years[0]}–{years[-1]}" if len(years) >= 2 else str(years[0])
         return (
             "**[防幻觉边界拒答]** 未在当前覆盖库中检索到该目标主体或问题超出 A 股财报投研范围，系统拒绝编造数据。\n\n"
-            "当前覆盖 **贵州茅台（600519）、宁德时代（300750）、比亚迪（002594）、美的集团（000333）、"
-            "科大讯飞（002230）、恒瑞医药（600276）** 六家龙头企业的 2022–2025 年审计财务数据与 2024–2025 年官方年度报告摘要。"
+            f"当前已入库覆盖 **{comp_display}** 共 {len(names)} 家 A 股公司的 {yr_span} 年审计财务数据与官方年度报告摘要（支持通过“添加标的”随时接入更多公司与新财年）。"
         )
 
     def _build_synthesis_messages(
@@ -738,8 +754,7 @@ class FinSightAgentOrchestrator:
         stop = {
             "公司", "年度", "报告", "分析", "结合", "以及", "多少", "什么", "情况", "进行",
             "请附", "年报", "页码", "财务", "财务报告", "年度报告", "哪家", "出具", "亿元",
-            "2022", "2023", "2024", "2025", "贵州茅台", "宁德时代", "比亚迪", "美的集团", "科大讯飞", "恒瑞医药",
-        }
+        } | set(COMPANY_ALIASES.values()) | {str(y) for y in range(2015, 2036)}
         keywords = [t for t in tokenize_cn(query) if len(t) >= 2 and t not in stop and not t.isdigit()]
         best_pos = -1
         for kw in sorted(set(keywords), key=len, reverse=True):
@@ -841,7 +856,11 @@ class FinSightAgentOrchestrator:
             sections.append(heading + "\n" + "\n\n".join(bullet_lines))
 
         if not sections:
-            sections.append("未能在当前覆盖的 6 家 A 股公司财报数据与年报摘要中检索到直接匹配的依据，建议明确公司名称或财年（2022–2025）。")
+            _, names, years = self._covered_summary()
+            yr_span = f"{years[0]}–{years[-1]}" if len(years) >= 2 else str(years[0])
+            sections.append(
+                f"未能在当前已入库的 {len(names)} 家 A 股公司财报数据与年报摘要中检索到直接匹配的依据，建议明确公司名称或财年（{yr_span}）。"
+            )
 
         if memories:
             mem_note = "；".join(m.content for m in memories[:2])

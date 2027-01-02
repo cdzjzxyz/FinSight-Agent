@@ -166,4 +166,5 @@ FinSight-Agent/
 ```
 
 - **前端设计规范**：内置工作台严格遵循 [DESIGN.md](DESIGN.md)（`#09090B` 黑曜石极简风格、单列沉浸流、折叠侧栏 + 按需 3-Tab 右抽屉），已通过 `1280×800`、`1440×900`、`375×812` 三端零溢出核查。
-- **自动化验证与 CI**：仓库已配置 [.github/workflows/ci.yml](.github/workflows/ci.yml)，Push / PR 时自动通过 `scripts/seed_sqlite_from_init_sql.py` 初始化真实财务库并运行离线单测与 Docker Compose 配置校验；本地拉取 12 份年报 PDF 后执行 `pytest -v` 可完整复现全链路测试（`17 / 17`），`python -m eval.run_eval` 复现 60 题三轮评测闭环。
+- **真流式 SSE 透视与低首字延迟**：`/api/chat/stream` 基于 LangGraph `stream_mode="updates"` + `asyncio.Queue` 线程桥接，每完成一个研究节点即时推送 `plan / trace / sql / citations`，最终合成阶段直接调用 `LLMClient.stream_chat()` 逐 Token 透传真实大模型流式输出（无 API Key 时自动平滑降级本地分段流）。
+- **自动化验证与 CI**：仓库已配置 [.github/workflows/ci.yml](.github/workflows/ci.yml)，Push / PR 时自动通过 `scripts/seed_sqlite_from_init_sql.py` 初始化真实财务库并运行离线单测（含真流式 SSE 与跨页续表补表头测试）及 Docker Compose 配置校验；本地拉取 12 份年报 PDF 后执行 `pytest -v` 可完整复现全链路测试（`18 / 18`），`python -m eval.run_eval` 复现 60 题三轮评测闭环。

@@ -154,18 +154,68 @@ def run_benchmark(
     workers: int = 1,
     suite: str = "regression",
     check_faithfulness: bool = False,
+    *,
+    orchestrator: FinSightAgentOrchestrator | None = None,
+    force_local_llm: bool = False,
+    max_questions: int | None = None,
+    progress_cb: Any | None = None,
+    save_result: bool = True,
 ) -> dict[str, Any]:
+    from app.config import get_settings
+    from app.llm.client import LLMClient
+    from app.sql.text_to_sql import TextToSQLEngine
+
     dataset_path = BLIND_DATASET_PATH if suite == "blind" else DATASET_PATH
     result_path = BLIND_RESULT_PATH if suite == "blind" else RESULT_PATH
-    dataset = json.loads(dataset_path.read_text(encoding="utf-8"))
-    orch = FinSightAgentOrchestrator()
-    orch.retriever.ensure_ready()
+    raw_dataset = json.loads(dataset_path.read_text(encoding="utf-8"))
+    if max_questions and max_questions > 0:
+        # Stratified slice across categories so smoke runs cover all question types
+        by_cat: dict[str, list[dict[str, Any]]] = defaultdict(list)
+        for it in raw_dataset:
+            by_cat[it["category"]].append(it)
+        picked: list[dict[str, Any]] = []
+        round_idx = 0
+        while len(picked) < max_questions:
+            added = False
+            for cat in sorted(by_cat.keys()):
+                if round_idx < len(by_cat[cat]) and len(picked) < max_questions:
+                    picked.append(by_cat[cat][round_idx])
+                    added = True
+            if not added:
+                break
+            round_idx += 1
+        dataset = picked
+    else:
+        dataset = raw_dataset
+
+    base_orch = orchestrator or FinSightAgentOrchestrator()
+    base_orch.retriever.ensure_ready()
+
+    if force_local_llm and base_orch.llm.is_live:
+        local_settings = get_settings().model_copy(update={"llm_api_key": ""})
+        local_llm = LLMClient(local_settings)
+        orch = FinSightAgentOrchestrator(
+            settings=local_settings,
+            retriever=base_orch.retriever,
+            sql_engine=TextToSQLEngine(llm_client=local_llm, executor=base_orch.sql_engine.executor, settings=local_settings),
+            memory_store=base_orch.memory_store,
+            session_store=base_orch.session_store,
+            llm_client=local_llm,
+            market_client=base_orch.market_client,
+        )
+    else:
+        orch = base_orch
 
     rounds_to_run = [ROUNDS[-1]] if suite == "blind" else ROUNDS
+    total_steps = max(1, len(rounds_to_run) * len(dataset))
+    completed_steps = 0
     summary_rows: list[dict[str, Any]] = []
     round_details: dict[str, Any] = {}
 
-    for round_key, mode, label in rounds_to_run:
+    if progress_cb:
+        progress_cb(2, f"准备就绪：共 {len(rounds_to_run)} 轮 × {len(dataset)} 题（{'本地证据引擎' if not orch.llm.is_live else '在线大模型'}）")
+
+    for r_idx, (round_key, mode, label) in enumerate(rounds_to_run, 1):
         t_round = time.perf_counter()
         print(f"\n>>> Starting {label} [{suite}] ({len(dataset)} questions, workers={workers})...", flush=True)
         passed = 0
@@ -202,12 +252,20 @@ def run_benchmark(
                     idx = fut_map[fut]
                     buf[idx] = fut.result()
                     done_cnt += 1
+                    completed_steps += 1
+                    if progress_cb and (done_cnt % 2 == 0 or done_cnt == len(dataset)):
+                        pct = min(98, int((completed_steps / total_steps) * 95) + 2)
+                        progress_cb(pct, f"R{r_idx}/{len(rounds_to_run)} {label}：{done_cnt}/{len(dataset)} 题完成")
                     if done_cnt % 15 == 0 or done_cnt == len(dataset):
                         print(f"    [{round_key}] {done_cnt}/{len(dataset)} done ({time.perf_counter() - t_round:.1f}s)", flush=True)
                 results_ordered = [buf[i] for i in range(len(dataset))]
         else:
             for done_cnt, item in enumerate(dataset, 1):
                 results_ordered.append(_eval_one(item))
+                completed_steps += 1
+                if progress_cb and (done_cnt % 2 == 0 or done_cnt == len(dataset)):
+                    pct = min(98, int((completed_steps / total_steps) * 95) + 2)
+                    progress_cb(pct, f"R{r_idx}/{len(rounds_to_run)} {label}：{done_cnt}/{len(dataset)} 题完成")
                 if done_cnt % 15 == 0 or done_cnt == len(dataset):
                     print(f"    [{round_key}] {done_cnt}/{len(dataset)} done ({time.perf_counter() - t_round:.1f}s)", flush=True)
 
@@ -301,22 +359,31 @@ def run_benchmark(
             ],
         }
 
+    comp_rows, avail_years = orch.sql_engine.get_covered_metadata()
+    pdf_dir = Path(orch.settings.pdf_dir)
+    pdf_count = len(list(pdf_dir.glob("*.pdf"))) if pdf_dir.exists() else 0
+    yr_span = f"{avail_years[0]}-{avail_years[-1]}" if len(avail_years) >= 2 else (str(avail_years[0]) if avail_years else "N/A")
+
     report = {
         "generated_at": datetime.now().isoformat(timespec="seconds"),
-        "suite": suite,
+        "suite": "smoke" if max_questions else suite,
         "llm_mode": "live_llm" if orch.llm.is_live else "grounded_local",
         "dataset_size": len(dataset),
         "corpus": {
-            "companies": 6,
-            "official_cninfo_pdfs": 12,
-            "audited_financial_years": "2022-2025",
+            "companies": len(comp_rows),
+            "official_cninfo_pdfs": pdf_count,
+            "audited_financial_years": yr_span,
             "v2_rag_chunks": len(orch.retriever._v2_chunks),
         },
         "summary": summary_rows,
         "details": round_details,
     }
-    result_path.parent.mkdir(parents=True, exist_ok=True)
-    result_path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+    if save_result:
+        result_path.parent.mkdir(parents=True, exist_ok=True)
+        result_path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+    if progress_cb:
+        final_acc = summary_rows[-1]["overall_accuracy_pct"] if summary_rows else 0
+        progress_cb(100, f"测评完成：{len(dataset)} 题 · 终轮准确率 {final_acc}%")
     return report
 
 

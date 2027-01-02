@@ -4,7 +4,7 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>FinSight · A股财报智能投研终端</title>
-<link rel="stylesheet" href="/static/app.css?v=13" />
+<link rel="stylesheet" href="/static/app.css?v=14" />
 </head>
 <body>
 <div class="app-shell">
@@ -539,6 +539,34 @@
     <section class="view-pane" id="view-evallab">
       <div class="page-scroll">
         <div class="page-inner">
+          <div class="section-bar">
+            <div>
+              <h2 class="sec-h2">评测实验室</h2>
+              <div class="sec-sub">支持随时重跑快速冒烟（10 题分层抽样）或全量 60 题三轮回归基准</div>
+            </div>
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+              <select id="evalSuiteSel" class="select-dark" aria-label="测评数据集">
+                <option value="smoke">快速冒烟 (10 题)</option>
+                <option value="regression">全量回归 (60 题)</option>
+              </select>
+              <select id="evalEngineSel" class="select-dark" aria-label="测评引擎">
+                <option value="grounded_local">本地证据引擎 (免费极速)</option>
+                <option value="live_llm">在线大模型 (Live LLM)</option>
+              </select>
+              <button class="btn-white" id="evalRunBtn" style="height:34px;" onclick="startEvalRun()">重新测评</button>
+            </div>
+          </div>
+
+          <div class="panel eval-progress-panel" id="evalProgressPanel" style="display:none;">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;font-size:12.5px;">
+              <span id="evalProgressMsg" style="color:var(--text-primary);">准备中…</span>
+              <span id="evalProgressPct" class="mono" style="color:var(--text-secondary);">0%</span>
+            </div>
+            <div class="eval-progress-track">
+              <div class="eval-progress-fill" id="evalProgressFill" style="width:0%;"></div>
+            </div>
+          </div>
+
           <div class="kpi-strip" id="evalKpiGrid"></div>
 
           <div class="panel">
@@ -728,6 +756,6 @@
 </div>
 
 <script src="/static/vendor/echarts.min.js"></script>
-<script src="/static/app.js?v=13"></script>
+<script src="/static/app.js?v=14"></script>
 </body>
 </html>

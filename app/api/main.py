@@ -424,11 +424,111 @@ def delete_memory(user_id: str, fact_id: str) -> dict[str, Any]:
     return {"status": "deleted", "fact_id": fact_id}
 
 
+class EvalRunRequest(BaseModel):
+    suite: Literal["regression", "smoke"] = Field(default="regression")
+    engine: Literal["grounded_local", "live_llm"] = Field(default="grounded_local")
+
+
+_EVAL_LOCK = threading.Lock()
+_EVAL_JOBS: dict[str, dict[str, Any]] = {}
+_EVAL_LATEST_JOB_ID: str | None = None
+
+
 @app.get("/api/eval/summary")
 def eval_summary() -> dict[str, Any]:
     if not LATEST_BENCHMARK.exists():
-        return {"status": "not_run", "message": "Run `python -m eval.run_eval` to generate 60-question benchmark."}
+        return {"status": "not_run", "message": "点击「重新测评」生成基准报告。"}
     return json.loads(LATEST_BENCHMARK.read_text(encoding="utf-8"))
+
+
+@app.post("/api/eval/run", status_code=202)
+def start_eval_run(body: EvalRunRequest) -> dict[str, Any]:
+    """Start an asynchronous re-evaluation benchmark job (non-blocking)."""
+    global _EVAL_LATEST_JOB_ID
+    from uuid import uuid4
+    from eval.run_eval import run_benchmark
+
+    orch = get_orchestrator()
+    if body.engine == "live_llm" and not orch.llm.is_live:
+        raise HTTPException(status_code=400, detail="当前未配置在线大模型 API Key，请先在左下角「模型配置」中填入 Key，或选择「本地证据引擎」。")
+
+    with _EVAL_LOCK:
+        if _EVAL_LATEST_JOB_ID and _EVAL_JOBS.get(_EVAL_LATEST_JOB_ID, {}).get("status") == "running":
+            raise HTTPException(status_code=409, detail="已有测评任务正在运行中，请等待完成。")
+        job_id = f"eval-{uuid4().hex[:8]}"
+        job: dict[str, Any] = {
+            "job_id": job_id,
+            "suite": body.suite,
+            "engine": body.engine,
+            "status": "running",
+            "progress_pct": 1,
+            "message": "正在启动测评任务…",
+            "started_at": datetime.now().isoformat(timespec="seconds"),
+            "finished_at": None,
+            "error": None,
+        }
+        _EVAL_JOBS[job_id] = job
+        _EVAL_LATEST_JOB_ID = job_id
+
+    def _progress(pct: int, msg: str) -> None:
+        with _EVAL_LOCK:
+            j = _EVAL_JOBS.get(job_id)
+            if j:
+                j["progress_pct"] = pct
+                j["message"] = msg
+
+    def _worker() -> None:
+        try:
+            is_smoke = body.suite == "smoke"
+            report = run_benchmark(
+                workers=4 if body.engine == "live_llm" else 1,
+                suite="regression",
+                check_faithfulness=False,
+                orchestrator=orch,
+                force_local_llm=(body.engine == "grounded_local"),
+                max_questions=10 if is_smoke else None,
+                progress_cb=_progress,
+                save_result=not is_smoke,
+            )
+            with _EVAL_LOCK:
+                j = _EVAL_JOBS[job_id]
+                j["status"] = "completed"
+                j["progress_pct"] = 100
+                j["finished_at"] = datetime.now().isoformat(timespec="seconds")
+                j["saved_to_latest"] = not is_smoke
+                j["report"] = report if is_smoke else None
+                final_acc = report["summary"][-1]["overall_accuracy_pct"] if report.get("summary") else 0
+                j["message"] = (
+                    f"{'快速冒烟 (10题)' if is_smoke else '全量回归 (60题)'} 完成 · 终轮准确率 {final_acc}%"
+                    + ("（冒烟结果仅临时展示，未覆盖 60 题基线）" if is_smoke else "")
+                )
+        except Exception as exc:
+            with _EVAL_LOCK:
+                j = _EVAL_JOBS[job_id]
+                j["status"] = "failed"
+                j["error"] = str(exc)
+                j["finished_at"] = datetime.now().isoformat(timespec="seconds")
+                j["message"] = f"测评失败：{exc}"
+
+    threading.Thread(target=_worker, daemon=True).start()
+    return dict(job)
+
+
+@app.get("/api/eval/run")
+def get_latest_eval_run() -> dict[str, Any]:
+    with _EVAL_LOCK:
+        if not _EVAL_LATEST_JOB_ID:
+            return {"job": None}
+        return {"job": dict(_EVAL_JOBS[_EVAL_LATEST_JOB_ID])}
+
+
+@app.get("/api/eval/run/{job_id}")
+def get_eval_run(job_id: str) -> dict[str, Any]:
+    with _EVAL_LOCK:
+        j = _EVAL_JOBS.get(job_id)
+        if not j:
+            raise HTTPException(status_code=404, detail="Eval job not found")
+        return dict(j)
 
 
 @app.get("/api/eval/dataset")

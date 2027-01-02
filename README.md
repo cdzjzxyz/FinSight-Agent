@@ -1,5 +1,13 @@
 # FinSight-Agent：A股财报深度解析与多 Agent 智能投研系统
 
+[![FinSight-Agent CI](https://github.com/cdzjzxyz/FinSight-Agent/actions/workflows/ci.yml/badge.svg)](https://github.com/cdzjzxyz/FinSight-Agent/actions/workflows/ci.yml)
+[![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB.svg)](https://www.python.org/)
+[![LangGraph](https://img.shields.io/badge/LangGraph-Multi--Agent-1C3C3C.svg)](https://langchain-ai.github.io/langgraph/)
+[![FastAPI](https://img.shields.io/badge/FastAPI-SSE_Streaming-009688.svg)](https://fastapi.tiangolo.com/)
+[![ChromaDB](https://img.shields.io/badge/RAG-Chroma_%2B_BM25_%2B_Rerank-FF6F00.svg)](#)
+[![MCP](https://img.shields.io/badge/MCP-Standard_Server-6E56CF.svg)](https://modelcontextprotocol.io/)
+[![Docker](https://img.shields.io/badge/Docker-Compose-2496ED.svg)](https://www.docker.com/)
+
 > 基于 **LangGraph（Planner + 并行子 Agent）+ Read-Only Text-to-SQL + 表格感知混合 RAG（BM25 / ChromaDB / Rerank）+ Mem0 风格长期记忆 + 标准 MCP Server** 构建的 A 股基本面智能投研系统。
 > 全部数据均源自 **巨潮资讯网（CNINFO）官方 2024–2025 年度报告摘要 PDF（12 份）** 与 **AkShare 2022–2025 真实审计财务报表**，附带一键拉数、60 题三轮对比评测脚本与自动化测试集，开箱可复现。
 
@@ -89,7 +97,7 @@ flowchart TD
 
 ### 独立盲测留出集与 LLM-as-a-Judge 忠实度审计（`eval_blind_30.json`）
 
-为避免“开发回归集过拟合”及“仅校验 citations 挂载结构而忽略正文幻觉”的可信度盲区，额外构建 **30 题独立未见盲测集**（覆盖扣非利润、二三季度表、董秘/股东总数、多年差额计算与混合越权注入，全程不针对盲测题调优路由规则），并引入 **Pydantic 结构化 LLM-as-a-Judge 全文忠实度（Faithfulness）审计**（核对生成正文中的每个数值、实体、时间描述是否均能在完整 SQL 结果与原始年报块中找到依据，完整明细见 [eval/results/blind_benchmark.json](eval/results/blind_benchmark.json)）：
+为避免“开发回归集过拟合”及“仅校验 citations 挂载结构而忽略正文幻觉”的可信度盲区，额外构建 **30 题独立未见盲测集**（覆盖扣非利润、二三季度表、董秘/股东总数、多年差额计算与混合越权注入，全程不针对盲测题调优路由规则），并引入 **Pydantic 结构化 LLM-as-a-Judge 全文忠实度（Faithfulness）审计**（核对生成正文中的每个数值、实体、时间描述是否均能在完整 SQL 结果与原始年报块中找到依据，运行 `python -m eval.run_eval --suite blind --faithfulness` 后输出至 `eval/results/blind_benchmark.json`）：
 
 | 盲测指标（`DeepSeek-V4.1-Flash` + `BAAI/bge-m3` + `bge-reranker-v2-m3`） | 实测结果 | 说明与已暴露的真实边界（1 例护栏 + 3 例忠实度归因） |
 | :--- | :---: | :--- |
@@ -147,11 +155,15 @@ FinSight-Agent/
 ├── mcp_server/server.py            # 标准 MCP Server（5 个投研工具）
 ├── integrations/                   # OpenClaw Skill 与 MCP 客户端配置
 ├── eval/                           # 60 题真实财报评测集与三轮迭代对比脚本
-├── scripts/                        # 一键拉取巨潮 PDF / AkShare 真实数据与本地启动脚本
-├── tests/test_finsight.py          # 10 项核心自动化测试（SQL 护栏、RAG、记忆、Agent、API）
+├── scripts/                        # 一键拉取巨潮 PDF / AkShare 真实数据、离线 SQLite 种子与本地启动脚本
+├── tests/
+│   ├── test_finsight.py            # 10 项全链路自动化测试（SQL 护栏、RAG、记忆、Agent、MCP、API）
+│   ├── test_ingest.py              # 4 项异步标的入库与幂等 Upsert 测试
+│   └── test_ci_offline.py          # 离线 CI 测试（真实 SQL 种子、跨页续表补表头、混合检索）
+├── .github/workflows/ci.yml        # GitHub Actions CI（离线测试集 + Docker Compose 配置校验）
 ├── docker/mysql/init.sql           # MySQL 8.0 建表与最小权限只读账号初始化
 └── DESIGN.md                       # Obsidian Minimal 前端设计与三端响应式规范
 ```
 
 - **前端设计规范**：内置工作台严格遵循 [DESIGN.md](DESIGN.md)（`#09090B` 黑曜石极简风格、单列沉浸流、折叠侧栏 + 按需 3-Tab 右抽屉），已通过 `1280×800`、`1440×900`、`375×812` 三端零溢出核查。
-- **自动化验证**：`pytest -v` 覆盖 10 项核心单元与集成用例（**10 / 10 通过**）；`python -m eval.run_eval` 复现 60 题三轮评测闭环。
+- **自动化验证与 CI**：仓库已配置 [.github/workflows/ci.yml](.github/workflows/ci.yml)，Push / PR 时自动通过 `scripts/seed_sqlite_from_init_sql.py` 初始化真实财务库并运行离线单测与 Docker Compose 配置校验；本地拉取 12 份年报 PDF 后执行 `pytest -v` 可完整复现全链路测试（`17 / 17`），`python -m eval.run_eval` 复现 60 题三轮评测闭环。

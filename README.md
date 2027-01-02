@@ -9,7 +9,7 @@
 [![Docker](https://img.shields.io/badge/Docker-Compose-2496ED.svg)](https://www.docker.com/)
 
 > 基于 **LangGraph（Planner + 并行子 Agent）+ Read-Only Text-to-SQL + 表格感知混合 RAG（BM25 / ChromaDB / Rerank）+ Mem0 风格长期记忆 + 标准 MCP Server** 构建的 A 股基本面智能投研系统。
-> 全部数据均源自 **巨潮资讯网（CNINFO）官方 2024–2025 年度报告摘要 PDF（12 份）** 与 **AkShare 2022–2025 真实审计财务报表**，附带一键拉数、60 题三轮对比评测脚本与自动化测试集，开箱可复现。
+> 预置数据源源自 **巨潮资讯网（CNINFO）官方 2024–2025 年度报告摘要 PDF（12 份）** 与 **AkShare 2022–2025 真实审计财务报表**，同时支持基于数据库动态元数据注册表按需入库任意 A 股新公司与后续财年（零硬编码上限），附带一键拉数、60 题三轮对比评测脚本与自动化测试集，开箱可复现。
 
 ---
 
@@ -58,9 +58,10 @@ flowchart TD
 5. **标准 MCP Server + OpenClaw 生态集成**：
    - [mcp_server/server.py](mcp_server/server.py) 基于官方 MCP Python SDK 暴露 5 个标准工具（`query_financial_sql`、`search_annual_report`、`compare_companies_metrics`、`get_company_overview`、`manage_research_memory`）。
    - 附带 [integrations/openclaw-finsight-skill/SKILL.md](integrations/openclaw-finsight-skill/SKILL.md) 与 `mcp_config.json`，可直接挂载到 OpenClaw / Claude Desktop / Cursor。
-6. **按需异步接入任意 A 股标的（离线/在线解耦）**：
+6. **动态元数据注册表 & 按需异步接入任意 A 股标的与新财年（零硬编码限制）**：
+   - 取消 6 家公司与 2022–2025 年份写死逻辑，由 SQLite/MySQL 实时同步已入库公司、别名与可用财年范围；
    - 提供 `POST /api/companies/ingest`（校验 6 位代码、单写锁限流，立即返回 `202` 与 `job_id`）及 `GET /api/companies/ingest/{job_id}` 轮询进度接口（[app/ingest/service.py](app/ingest/service.py)）。
-   - 前端侧边栏新增 **“添加标的”** 弹窗，后台异步拉取巨潮年报摘要 PDF 与 AkShare 审计财报、参数化 Upsert 入库 SQLite、动态注册别名并重建 Chroma/BM25 混合索引，不阻塞正常流式对话。
+   - 前端侧边栏新增 **“添加标的”** 弹窗，后台异步拉取巨潮年报摘要 PDF 与 AkShare 审计财报、参数化 Upsert 入库 SQLite、自动扩展别名并重建 Chroma/BM25 混合索引，不阻塞正常流式对话。
 
 ---
 

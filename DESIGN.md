@@ -1,6 +1,6 @@
 # DESIGN.md — FinSight-Agent 前端设计与布局规范（Obsidian Minimal Edition）
 
-> **设计声明**：本规范定义 `FinSight-Agent` 的唯一视觉与布局契约，严格面向 [app/api/static/](file:///C:/Users/10971/.gemini/antigravity/scratch/FinSight-Agent/app/api/static/) 执行。任何前端改动必须先对照本规范与负面清单，并在浏览器实机截图核验。
+> **设计声明**：本规范定义 `FinSight-Agent` 的唯一视觉与布局契约，严格面向 [app/api/static/](app/api/static/) 执行。任何前端改动必须先对照本规范与负面清单，并在浏览器实机截图核验。
 
 ---
 

@@ -4,7 +4,7 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>FinSight · A股财报智能投研终端</title>
-<link rel="stylesheet" href="/static/app.css?v=11" />
+<link rel="stylesheet" href="/static/app.css?v=12" />
 </head>
 <body>
 <div class="app-shell">
@@ -121,10 +121,6 @@
         <div class="search-dropdown" id="stockSearchDrop"></div>
       </div>
       <div class="topbar-controls">
-        <button class="ghost-btn" onclick="openInspectorDrawer('trace')" title="打开执行轨迹、溯源与 SQL 抽屉">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
-          <span>透视</span>
-        </button>
         <button class="ghost-btn mobile-only" onclick="openLlmModal()" title="模型配置">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M12 1v4M12 19v4M4.22 4.22l2.83 2.83M16.95 16.95l2.83 2.83M1 12h4M19 12h4M4.22 19.78l2.83-2.83M16.95 7.05l2.83-2.83"/></svg>
         </button>
@@ -624,37 +620,6 @@
   </div>
 </aside>
 
-<!-- Slide-Over Tabbed Inspector Drawer (Trace | Citations | SQL) -->
-<aside class="drawer narrow" id="inspectorDrawer">
-  <div class="drawer-head">
-    <div>
-      <div style="font-size:14.5px;font-weight:600;">执行透视抽屉</div>
-      <div style="font-size:12px;color:var(--text-muted);">最近一次投研问答的编排链路、原文依据与 SQL 审计</div>
-    </div>
-    <button class="ghost-btn" onclick="closeOverlays()">关闭</button>
-  </div>
-  <div class="drawer-tabs">
-    <button class="drawer-tab active" data-itab="trace" onclick="switchInspectorTab('trace')">执行轨迹</button>
-    <button class="drawer-tab" data-itab="citations" onclick="switchInspectorTab('citations')">原文溯源</button>
-    <button class="drawer-tab" data-itab="sql" onclick="switchInspectorTab('sql')">SQL 审计</button>
-  </div>
-  <div class="drawer-body">
-    <div class="drawer-tab-pane active" id="itab-trace">
-      <div class="stepper-list" id="inspTraceList">
-        <div style="font-size:12.5px;color:var(--text-muted);">发起投研提问后在此查看人类可读的 LangGraph 节点执行轨迹。</div>
-      </div>
-    </div>
-    <div class="drawer-tab-pane" id="itab-citations">
-      <div id="inspCitList" style="display:flex;flex-direction:column;gap:8px;">
-        <div style="font-size:12.5px;color:var(--text-muted);">暂无原文溯源记录。</div>
-      </div>
-    </div>
-    <div class="drawer-tab-pane" id="itab-sql">
-      <div id="inspSqlBox" style="font-size:12.5px;color:var(--text-muted);">最近一次查询未触发 SQL 子代理。</div>
-    </div>
-  </div>
-</aside>
-
 <!-- Slide-Over Mem0 Memory Drawer -->
 <aside class="drawer narrow" id="memoryDrawer">
   <div class="drawer-head">
@@ -739,6 +704,6 @@
 </div>
 
 <script src="/static/vendor/echarts.min.js"></script>
-<script src="/static/app.js?v=11"></script>
+<script src="/static/app.js?v=12"></script>
 </body>
 </html>

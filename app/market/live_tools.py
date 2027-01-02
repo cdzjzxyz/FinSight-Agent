@@ -201,6 +201,72 @@ class LiveAShareMarketClient:
         self.ensure_directory(allow_network=allow_network)
         return self._by_code.get(stock_code.strip())
 
+    def search_stocks(self, query: str, limit: int = 8, allow_network: bool = True) -> list[dict[str, str]]:
+        """Instant prefix/substring search across all 6,000+ A-share stocks by code or Chinese name."""
+        q = (query or "").strip()
+        if not q:
+            return []
+        self.ensure_directory(allow_network=allow_network)
+        q_lower = q.lower()
+        scored: list[tuple[int, dict[str, str]]] = []
+        for code, info in self._by_code.items():
+            name = info.get("company_name", "")
+            name_lower = name.lower()
+            if code == q or name_lower == q_lower:
+                rank = 0
+            elif code.startswith(q) or name_lower.startswith(q_lower):
+                rank = 1
+            elif q in code or q_lower in name_lower:
+                rank = 2
+            else:
+                continue
+            scored.append((rank, {"stock_code": code, "company_name": name, "exchange": info.get("exchange", "")}))
+        scored.sort(key=lambda x: (x[0], x[1]["stock_code"]))
+        return [item for _, item in scored[: max(1, min(limit, 20))]]
+
+    def fetch_batch_quotes(self, stock_codes: list[str], ttl_seconds: int = 60) -> dict[str, dict[str, Any]]:
+        """Fetch live quotes for multiple A-share stocks in a single fast HTTP call."""
+        clean_codes = [c.strip() for c in stock_codes if c and len(c.strip()) == 6 and c.strip().isdigit()]
+        if not clean_codes:
+            return {}
+        now = time.time()
+        results: dict[str, dict[str, Any]] = {}
+        missing: list[str] = []
+        with self._lock:
+            for c in clean_codes:
+                cached = self._snapshot_cache.get(f"quote:{c}")
+                if cached and (now - cached[0]) < ttl_seconds:
+                    results[c] = cached[1]
+                else:
+                    missing.append(c)
+
+        if missing:
+            sym_map: dict[str, str] = {}
+            syms: list[str] = []
+            for code in missing:
+                prefix = "sh" if code.startswith(("60", "68", "90")) else ("sz" if code.startswith(("00", "30", "20")) else "bj")
+                sym = f"{prefix}{code}"
+                sym_map[sym] = code
+                syms.append(sym)
+            try:
+                resp = requests.get(f"https://qt.gtimg.cn/q={','.join(syms)}", timeout=6)
+                resp.raise_for_status()
+                for line in resp.text.splitlines():
+                    m_sym = re.match(r"\s*v_([a-z]{2}\d{6})=", line)
+                    if not m_sym:
+                        continue
+                    code = sym_map.get(m_sym.group(1))
+                    if not code:
+                        continue
+                    parsed = parse_tencent_quote(line, code)
+                    if parsed:
+                        results[code] = parsed
+                        with self._lock:
+                            self._snapshot_cache[f"quote:{code}"] = (now, parsed)
+            except Exception:
+                pass
+        return results
+
     def resolve_stocks_in_query(
         self,
         query: str,

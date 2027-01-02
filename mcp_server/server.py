@@ -180,6 +180,19 @@ def manage_research_memory(
     return json.dumps({"user_id": user_id, "recalled": recalled}, ensure_ascii=False, indent=2)
 
 
+@mcp.tool()
+def get_live_a_share_snapshot(stock_code: str) -> str:
+    """
+    Fetch real-time quote (price, change%, PE-TTM, PB, market cap), multi-year audited financials,
+    deterministic CAGR analytics, and latest CNINFO announcements for ANY 6-digit A-share stock.
+    """
+    from app.market.live_tools import LiveAShareMarketClient
+
+    client = LiveAShareMarketClient()
+    snapshot = client.get_snapshot(stock_code.strip())
+    return json.dumps(snapshot, ensure_ascii=False, indent=2)
+
+
 def main() -> None:
     mcp.run()
 

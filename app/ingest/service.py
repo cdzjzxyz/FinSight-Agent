@@ -114,6 +114,16 @@ def lookup_cninfo_company(stock_code: str) -> dict[str, str]:
     raise ValueError(f"未在巨潮资讯网找到股票代码 {stock_code}")
 
 
+def resolve_sqlite_db_path(database_url: str | None = None) -> Path:
+    """Resolve the active SQLite file path from Settings.database_url instead of hardcoding BASE_DIR."""
+    url = (database_url or get_settings().database_url or "").strip()
+    if url.startswith("sqlite:///"):
+        raw = url[len("sqlite:///") :]
+        if raw and raw != ":memory:":
+            return Path(raw)
+    return BASE_DIR / "data" / "finsight.db"
+
+
 def download_company_summary_pdfs(
     company: dict[str, str], pdf_dir: Path, years: list[int]
 ) -> list[dict[str, Any]]:
@@ -124,38 +134,81 @@ def download_company_summary_pdfs(
     query_url = "http://www.cninfo.com.cn/new/hisAnnouncement/query"
     downloaded: list[dict[str, Any]] = []
 
-    for year in years:
-        out_file = pdf_dir / f"{code}_{name}_{year}年年度报告摘要.pdf"
-        payload = {
-            "pageNum": 1,
-            "pageSize": 15,
-            "column": company["cninfo_column"],
-            "tabName": "fulltext",
-            "stock": f"{code},{org_id}",
-            "searchkey": f"{year}年年度报告摘要",
-            "category": "category_ndbg_szsh",
-            "isHLtitle": "false",
-        }
-        resp = requests.post(query_url, data=payload, headers=CNINFO_HEADERS, timeout=15)
-        resp.raise_for_status()
-        anns = resp.json().get("announcements") or []
-        chosen = None
-        for ann in anns:
-            title = re.sub(r"<[^>]+>", "", str(ann.get("announcementTitle", "")))
-            if (
-                f"{year}" in title
-                and "摘要" in title
-                and "英文" not in title
-                and "取消" not in title
-                and str(ann.get("adjunctUrl", "")).lower().endswith(".pdf")
-            ):
-                chosen = ann
-                break
-        if not chosen:
-            continue
+    # Query all annual reports for this company once (omitting brittle searchkey that misses SSE filings)
+    payload = {
+        "pageNum": 1,
+        "pageSize": 30,
+        "column": company["cninfo_column"],
+        "tabName": "fulltext",
+        "stock": f"{code},{org_id}",
+        "category": "category_ndbg_szsh",
+        "isHLtitle": "false",
+    }
+    resp = requests.post(query_url, data=payload, headers=CNINFO_HEADERS, timeout=15)
+    resp.raise_for_status()
+    anns = resp.json().get("announcements") or []
 
-        pdf_url = f"https://static.cninfo.com.cn/{chosen['adjunctUrl']}"
-        clean_title = re.sub(r"<[^>]+>", "", str(chosen.get("announcementTitle", "")))
+    def _clean_title(ann: dict[str, Any]) -> str:
+        return re.sub(r"<[^>]+>", "", str(ann.get("announcementTitle", ""))).strip()
+
+    def _is_valid_pdf(ann: dict[str, Any]) -> bool:
+        t = _clean_title(ann)
+        url_l = str(ann.get("adjunctUrl", "")).lower()
+        return (
+            url_l.endswith(".pdf")
+            and "英文" not in t
+            and "取消" not in t
+            and "更正" not in t
+            and "补充" not in t
+        )
+
+    valid_anns = [a for a in anns if _is_valid_pdf(a)]
+
+    def _pick_for_year(yr: int) -> dict[str, Any] | None:
+        # Prefer annual report summary first, then full annual report
+        for ann in valid_anns:
+            t = _clean_title(ann)
+            if f"{yr}" in t and "摘要" in t:
+                return ann
+        for ann in valid_anns:
+            t = _clean_title(ann)
+            if f"{yr}" in t and "年度报告" in t:
+                return ann
+        return None
+
+    chosen_pairs: list[tuple[int, dict[str, Any]]] = []
+    for year in years:
+        picked = _pick_for_year(year)
+        if picked is not None:
+            chosen_pairs.append((year, picked))
+
+    # Fallback: if requested years aren't published yet (e.g. future clock), pull the 2 latest published reports
+    if not chosen_pairs and valid_anns:
+        seen_yrs: set[int] = set()
+        for prefer_summary in (True, False):
+            for ann in valid_anns:
+                t = _clean_title(ann)
+                if prefer_summary and "摘要" not in t:
+                    continue
+                if not prefer_summary and "年度报告" not in t:
+                    continue
+                m_yr = re.search(r"(20\d{2})\s*年", t)
+                if not m_yr:
+                    continue
+                yr = int(m_yr.group(1))
+                if yr in seen_yrs:
+                    continue
+                seen_yrs.add(yr)
+                chosen_pairs.append((yr, ann))
+                if len(chosen_pairs) >= 2:
+                    break
+            if len(chosen_pairs) >= 2:
+                break
+
+    for year, chosen in chosen_pairs:
+        out_file = pdf_dir / f"{code}_{name}_{year}年年度报告摘要.pdf"
+        pdf_url = f"https://static.cninfo.com.cn/{str(chosen['adjunctUrl']).lstrip('/')}"
+        clean_title = _clean_title(chosen)
         if not out_file.exists() or out_file.stat().st_size < 10_000:
             pdf_resp = requests.get(pdf_url, headers=CNINFO_HEADERS, timeout=30)
             pdf_resp.raise_for_status()
@@ -367,9 +420,9 @@ class CompanyIngestManager:
         on_indexed: Callable[[dict[str, str]], dict[str, Any]] | None = None,
     ) -> None:
         settings = get_settings()
-        self.db_path = db_path or (BASE_DIR / "data" / "finsight.db")
+        self.db_path = db_path or resolve_sqlite_db_path(settings.database_url)
         self.pdf_dir = pdf_dir or Path(settings.pdf_dir)
-        self.manifest_path = manifest_path or (BASE_DIR / "data" / "corpus_manifest.json")
+        self.manifest_path = manifest_path or (self.pdf_dir.parent / "corpus_manifest.json")
         self.on_indexed = on_indexed
 
         self._lock = threading.Lock()

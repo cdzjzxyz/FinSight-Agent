@@ -205,6 +205,16 @@ def get_ingest_job(job_id: str) -> dict[str, Any]:
     return job.to_dict()
 
 
+@app.get("/api/market/snapshot/{stock_code}")
+def get_live_market_snapshot(stock_code: str) -> dict[str, Any]:
+    """Fetch live quote, multi-year audited financials, and latest CNINFO announcements for any A-share stock."""
+    clean = stock_code.strip()
+    if len(clean) != 6 or not clean.isdigit():
+        raise HTTPException(status_code=400, detail="请输入 6 位数字 A 股代码（例如 601012）")
+    orch = get_orchestrator()
+    return orch.market_client.get_snapshot(clean)
+
+
 @app.post("/api/chat", response_model=ChatResponse)
 def chat(req: ChatRequest) -> ChatResponse:
     orch = get_orchestrator()

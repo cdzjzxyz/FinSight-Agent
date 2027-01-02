@@ -161,7 +161,7 @@ def test_fastapi_health_chat_and_sse_stream():
 
 def test_anti_hallucination_and_adversarial_guardrails():
     orch = FinSightAgentOrchestrator()
-    r_uncovered = orch.run(ChatRequest(query="五粮液 2025 年营收是多少亿元？", use_cache=False))
+    r_uncovered = orch.run(ChatRequest(query="特斯拉 2025 年营收是多少亿元？", use_cache=False))
     assert r_uncovered.intent == "out_of_scope"
     assert "拒绝编造" in r_uncovered.answer
 

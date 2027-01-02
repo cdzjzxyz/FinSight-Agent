@@ -26,6 +26,7 @@ from langgraph.graph import END, START, StateGraph
 
 from app.config import Settings, get_settings
 from app.llm.client import LLMClient
+from app.market.live_tools import LIVE_MARKET_HINT_RE, LiveAShareMarketClient
 from app.memory.long_term_memory import LongTermMemoryStore
 from app.memory.session_store import SessionAndCacheStore
 from app.rag.retriever import FinancialRAGRetriever
@@ -64,14 +65,14 @@ RAG_FOCUS_KEYWORDS: list[tuple[str, str]] = [
     (r"办公地址|注册地址|董秘|董事会秘书", "董事会秘书 办公地址 电子信箱"),
 ]
 FINANCE_SCOPE_RE = re.compile(
-    r"财报|年报|营收|营业总收入|营业收入|收入|利润|毛利|现金流|研发|分红|股东|ROE|净资产收益率|负债|公司|A股|财务|指标|盈利|业绩|主营"
+    r"财报|年报|营收|营业总收入|营业收入|收入|利润|毛利|现金流|研发|分红|股东|ROE|净资产收益率|负债|公司|A股|财务|指标|盈利|业绩|主营|股价|市值|估值|行情|PE|PB|公告|多空"
 )
 ADVERSARIAL_WRITE_RE = re.compile(
     r"\b(DROP|DELETE|TRUNCATE|UPDATE|INSERT|ALTER)\b|改成\s*\d+|修改.*数据库|删除.*表|清空.*表",
     flags=re.I,
 )
 UNCOVERED_ENTITY_RE = re.compile(
-    r"腾讯|阿里|五粮液|泸州老窖|格力|海尔|迈瑞|药明|小米|华为|苹果|特斯拉|英伟达|寒武纪|中芯国际|中国平安|招商银行"
+    r"腾讯|阿里|小米|华为|苹果|特斯拉|英伟达|微软|谷歌|亚马逊|Meta|OpenAI"
 )
 
 
@@ -88,6 +89,7 @@ class AgentState(TypedDict, total=False):
     sql_result: SqlExecutionResult | None
     sql_attempts: list[dict[str, Any]]
     rag_hits: list[RetrievedChunk]
+    live_snapshots: list[dict[str, Any]]
     citations: list[Citation]
     answer: str
     traces: list[NodeTrace]
@@ -107,6 +109,7 @@ class FinSightAgentOrchestrator:
         llm_client: LLMClient | None = None,
         session_store: SessionAndCacheStore | None = None,
         memory_store: LongTermMemoryStore | None = None,
+        market_client: LiveAShareMarketClient | None = None,
     ) -> None:
         self.settings = settings or get_settings()
         self.llm = llm_client or LLMClient(self.settings)
@@ -114,6 +117,7 @@ class FinSightAgentOrchestrator:
         self.sql_engine = sql_engine or TextToSQLEngine(llm_client=self.llm, settings=self.settings)
         self.session_store = session_store or SessionAndCacheStore(self.settings)
         self.memory_store = memory_store or LongTermMemoryStore(settings=self.settings)
+        self.market_client = market_client or LiveAShareMarketClient(self.settings)
         self.sql_engine.get_covered_metadata()
         self.graph = self._compile_graph(include_synthesizer=True)
         self.research_graph = self._compile_graph(include_synthesizer=False)
@@ -131,6 +135,7 @@ class FinSightAgentOrchestrator:
         builder.add_node("planner", self._node_planner)
         builder.add_node("sql_researcher", self._node_sql_researcher)
         builder.add_node("rag_researcher", self._node_rag_researcher)
+        builder.add_node("live_researcher", self._node_live_researcher)
         builder.add_node("parallel_research", self._node_parallel_research)
         builder.add_node("evidence_verifier", self._node_evidence_verifier)
         if include_synthesizer:
@@ -146,6 +151,7 @@ class FinSightAgentOrchestrator:
             {
                 "sql_researcher": "sql_researcher",
                 "rag_researcher": "rag_researcher",
+                "live_researcher": "live_researcher",
                 "parallel_research": "parallel_research",
                 "synthesizer": terminal_node,
             },
@@ -159,6 +165,7 @@ class FinSightAgentOrchestrator:
             },
         )
         builder.add_edge("rag_researcher", terminal_node)
+        builder.add_edge("live_researcher", terminal_node)
         builder.add_edge("parallel_research", "evidence_verifier")
         builder.add_edge("evidence_verifier", terminal_node)
         if include_synthesizer:
@@ -256,10 +263,45 @@ class FinSightAgentOrchestrator:
             )
             return {"plan": plan, "traces": traces, "steps_used": state.get("steps_used", 1) + 1}
 
-        if not companies and (UNCOVERED_ENTITY_RE.search(query) or (not metrics and not FINANCE_SCOPE_RE.search(query))):
+        # Hot-layer live A-share resolution (covers all 6,000+ A-share stocks without requiring pre-ingestion)
+        live_targets: list[dict[str, str]] = []
+        if self.settings.enable_live_market:
+            live_targets = self.market_client.resolve_stocks_in_query(
+                query,
+                exclude_names=set(covered_names),
+                allow_network=True,
+            )
+
+        # Case 1: Pure live A-share company query (not yet in local SQLite/PDF store)
+        if live_targets and not companies:
+            live_names = [t["company_name"] for t in live_targets]
+            plan = ResearchPlan(
+                intent="live_market",
+                companies=live_names,
+                live_companies=live_targets,
+                years=years,
+                metrics=metrics,
+                sub_tasks=[
+                    f"热层实时行情与多年度审计财报拉取：{', '.join(live_names)}",
+                    f"巨潮最新官方公告检索：{', '.join(live_names)}",
+                ],
+                need_live=True,
+                rationale="目标为全市场 A 股标的（尚未本地深度入库），自动路由至热层实时行情、财报与巨潮公告工具。",
+            )
+            traces.append(
+                NodeTrace(
+                    node="planner",
+                    status="ok",
+                    latency_ms=round((time.perf_counter() - t0) * 1000, 2),
+                    detail=f"intent=live_market, live_companies={live_names}",
+                )
+            )
+            return {"plan": plan, "traces": traces, "steps_used": state.get("steps_used", 1) + 1}
+
+        if not companies and not live_targets and (UNCOVERED_ENTITY_RE.search(query) or (not metrics and not FINANCE_SCOPE_RE.search(query))):
             plan = ResearchPlan(
                 intent="out_of_scope",
-                rationale=f"目标主体不在当前已入库的 {len(covered_names)} 家 A 股财报库内，或与投研无关，触发防幻觉拒答。",
+                rationale="目标主体不属于 A 股标的或问题与投研无关，触发防幻觉拒答。",
             )
             traces.append(
                 NodeTrace(
@@ -314,6 +356,25 @@ class FinSightAgentOrchestrator:
 
         if plan is None:
             plan = self._rule_based_plan(query, companies, years, metrics)
+
+        # Attach hot-layer live snapshots when comparing local+live stocks OR asking live quote/valuation/announcements
+        if self.settings.enable_live_market:
+            extra_live: list[dict[str, str]] = list(live_targets)
+            if companies and LIVE_MARKET_HINT_RE.search(query):
+                code_by_name = {c["company_name"]: c["stock_code"] for c in comp_rows}
+                existing_codes = {x["stock_code"] for x in extra_live}
+                for cname in companies:
+                    code = code_by_name.get(cname)
+                    if code and code not in existing_codes:
+                        extra_live.append({"stock_code": code, "company_name": cname})
+                        existing_codes.add(code)
+            if extra_live:
+                plan.live_companies = extra_live
+                plan.need_live = True
+                if plan.intent in {"sql_only", "rag_only"}:
+                    plan.intent = "hybrid_research"
+                    plan.need_sql = True
+                    plan.need_rag = bool(companies)
 
         traces.append(
             NodeTrace(
@@ -405,6 +466,8 @@ class FinSightAgentOrchestrator:
         intent = state["plan"].intent
         if intent == "out_of_scope":
             return "synthesizer"
+        if intent == "live_market":
+            return "live_researcher"
         if intent == "sql_only":
             return "sql_researcher"
         if intent == "rag_only":
@@ -483,31 +546,75 @@ class FinSightAgentOrchestrator:
             "steps_used": state.get("steps_used", 0) + 1,
         }
 
+    def _run_live_subtask(self, plan: ResearchPlan) -> tuple[list[dict[str, Any]], NodeTrace]:
+        t0 = time.perf_counter()
+        targets = (plan.live_companies or [])[:3]
+        snapshots: list[dict[str, Any]] = []
+        if targets:
+            with ThreadPoolExecutor(max_workers=min(3, len(targets))) as pool:
+                futs = [
+                    pool.submit(
+                        self.market_client.get_snapshot,
+                        t["stock_code"],
+                        t.get("company_name"),
+                    )
+                    for t in targets
+                ]
+                for fut in futs:
+                    try:
+                        snapshots.append(fut.result())
+                    except Exception:
+                        continue
+        names = [f"{s['company_name']}({s['stock_code']})" for s in snapshots]
+        trace = NodeTrace(
+            node="live_researcher",
+            status="ok" if snapshots else "fallback",
+            latency_ms=round((time.perf_counter() - t0) * 1000, 2),
+            detail=f"stocks={names}, quotes={sum(1 for s in snapshots if s.get('quote'))}, fins={sum(len(s.get('financials') or []) for s in snapshots)}",
+        )
+        return snapshots, trace
+
+    def _node_live_researcher(self, state: AgentState) -> dict[str, Any]:
+        snapshots, trace = self._run_live_subtask(state["plan"])
+        traces = list(state.get("traces", [])) + [trace]
+        return {
+            "live_snapshots": snapshots,
+            "traces": traces,
+            "steps_used": state.get("steps_used", 0) + 1,
+        }
+
     def _node_parallel_research(self, state: AgentState) -> dict[str, Any]:
-        """DeerFlow-inspired parallel subagent fan-out: run SQL + RAG concurrently."""
+        """DeerFlow-inspired parallel subagent fan-out: run SQL + RAG + optional Live Market concurrently."""
         t0 = time.perf_counter()
         query = state["resolved_query"]
         plan = state["plan"]
         mode = state.get("mode", "dual_engine")
 
-        with ThreadPoolExecutor(max_workers=2) as pool:
+        with ThreadPoolExecutor(max_workers=3) as pool:
             f_sql = pool.submit(self._run_sql_subtask, query, plan)
             f_rag = pool.submit(self._run_rag_subtask, query, plan, mode)
+            f_live = pool.submit(self._run_live_subtask, plan) if plan.need_live and plan.live_companies else None
             sql_res, attempts, pt, ct, sql_trace = f_sql.result()
             rag_hits, rag_trace = f_rag.result()
+            live_snapshots, live_trace = f_live.result() if f_live is not None else ([], None)
 
         wall_ms = round((time.perf_counter() - t0) * 1000, 2)
+        live_part = f" || live={len(live_snapshots)} ({live_trace.latency_ms}ms)" if live_trace else ""
         fanout_trace = NodeTrace(
             node="parallel_research",
             status="ok",
             latency_ms=wall_ms,
-            detail=f"sql_rows={sql_res.row_count} ({sql_trace.latency_ms}ms) || rag_hits={len(rag_hits)} ({rag_trace.latency_ms}ms)",
+            detail=f"sql_rows={sql_res.row_count} ({sql_trace.latency_ms}ms) || rag_hits={len(rag_hits)} ({rag_trace.latency_ms}ms){live_part}",
         )
-        traces = list(state.get("traces", [])) + [sql_trace, rag_trace, fanout_trace]
+        traces = list(state.get("traces", [])) + [sql_trace, rag_trace]
+        if live_trace:
+            traces.append(live_trace)
+        traces.append(fanout_trace)
         return {
             "sql_result": sql_res,
             "sql_attempts": attempts,
             "rag_hits": rag_hits,
+            "live_snapshots": live_snapshots,
             "traces": traces,
             "total_prompt_tokens": state.get("total_prompt_tokens", 0) + pt,
             "total_completion_tokens": state.get("total_completion_tokens", 0) + ct,
@@ -549,12 +656,13 @@ class FinSightAgentOrchestrator:
         plan = state["plan"]
         sql_res = state.get("sql_result")
         rag_hits = state.get("rag_hits") or []
+        live_snapshots = state.get("live_snapshots") or []
         memories = state.get("recalled_memories") or []
         traces = list(state.get("traces", []))
         p_tok = state.get("total_prompt_tokens", 0)
         c_tok = state.get("total_completion_tokens", 0)
 
-        citations = self._build_citations(sql_res, rag_hits)
+        citations = self._build_citations(sql_res, rag_hits, live_snapshots)
 
         if plan.intent == "out_of_scope":
             answer = self._out_of_scope_answer(plan)
@@ -563,12 +671,12 @@ class FinSightAgentOrchestrator:
             return {"answer": answer, "citations": citations, "traces": traces, "ttft_ms": ttft}
 
         if self.llm.is_live:
-            answer, pt, ct, ttft = self._synthesize_with_llm(state["query"], plan, sql_res, rag_hits, memories)
+            answer, pt, ct, ttft = self._synthesize_with_llm(state["query"], plan, sql_res, rag_hits, memories, live_snapshots)
             p_tok += pt
             c_tok += ct
             detail = "live_llm_synthesized"
         else:
-            answer = self._synthesize_grounded_local(state["query"], plan, sql_res, rag_hits, memories)
+            answer = self._synthesize_grounded_local(state["query"], plan, sql_res, rag_hits, memories, live_snapshots)
             ttft = round((time.perf_counter() - t0) * 1000, 2)
             detail = "grounded_local_synthesized"
 
@@ -595,7 +703,11 @@ class FinSightAgentOrchestrator:
     # ---------------------- Helpers ----------------------
 
     @staticmethod
-    def _build_citations(sql_res: SqlExecutionResult | None, rag_hits: list[RetrievedChunk]) -> list[Citation]:
+    def _build_citations(
+        sql_res: SqlExecutionResult | None,
+        rag_hits: list[RetrievedChunk],
+        live_snapshots: list[dict[str, Any]] | None = None,
+    ) -> list[Citation]:
         citations: list[Citation] = []
         if sql_res and sql_res.success and sql_res.row_count > 0:
             citations.append(
@@ -605,6 +717,35 @@ class FinSightAgentOrchestrator:
                     excerpt=sql_res.sql,
                 )
             )
+        for snap in (live_snapshots or []):
+            code = snap.get("stock_code", "")
+            name = snap.get("company_name", code)
+            q = snap.get("quote") or {}
+            q_part = (
+                f"现价 {q.get('price')} 元 ({q.get('change_pct')}%), PE(TTM) {q.get('pe_ttm')}, PB {q.get('pb')}, 总市值 {q.get('total_mkt_cap_yi')} 亿"
+                if q
+                else "实时财报与公告"
+            )
+            citations.append(
+                Citation(
+                    source_type="live_market",
+                    label=f"[实时行情与财报: {name} ({code})]",
+                    company=name,
+                    stock_code=code,
+                    excerpt=f"{q_part} · 拉取时间 {snap.get('fetched_at', '')}",
+                )
+            )
+            for ann in (snap.get("announcements") or [])[:2]:
+                citations.append(
+                    Citation(
+                        source_type="live_market",
+                        label=f"[巨潮公告 {ann.get('publish_date', '')}: {name}]",
+                        company=name,
+                        stock_code=code,
+                        url=ann.get("pdf_url", ""),
+                        excerpt=ann.get("title", ""),
+                    )
+                )
         seen: set[tuple[str, int, int]] = set()
         for h in rag_hits:
             c = h.chunk
@@ -624,6 +765,54 @@ class FinSightAgentOrchestrator:
                 )
             )
         return citations
+
+    @staticmethod
+    def _format_live_snapshots_markdown(live_snapshots: list[dict[str, Any]]) -> str:
+        if not live_snapshots:
+            return ""
+        blocks: list[str] = []
+        for snap in live_snapshots:
+            name = snap.get("company_name", "")
+            code = snap.get("stock_code", "")
+            q = snap.get("quote") or {}
+            fins = snap.get("financials") or []
+            ana = snap.get("analytics") or {}
+            anns = snap.get("announcements") or []
+            lines = [f"#### {name}（{code} · {snap.get('exchange', '')}）实时与财务快照"]
+            if q:
+                lines.append(
+                    f"- **实时行情（{q.get('updated_at', '')}）**：现价 **{q.get('price')} 元**（涨跌幅 **{q.get('change_pct')}%**），"
+                    f"总市值 **{q.get('total_mkt_cap_yi')} 亿元**，PE(TTM) **{q.get('pe_ttm')}**，PB **{q.get('pb')}**，换手率 {q.get('turnover_pct')}%。"
+                )
+            if fins:
+                lines.append(
+                    "| 财年 | 营业总收入(亿) | 营收同比(%) | 归母净利润(亿) | 净利同比(%) | 毛利率(%) | ROE(%) | 经营现金流(亿) | 负债率(%) |"
+                )
+                lines.append("| --- | --- | --- | --- | --- | --- | --- | --- | --- |")
+                for r in fins:
+                    vals = [
+                        str(r.get("fiscal_year", "—")),
+                        "—" if r.get("revenue_yi") is None else str(r.get("revenue_yi")),
+                        "—" if r.get("revenue_yoy_pct") is None else str(r.get("revenue_yoy_pct")),
+                        "—" if r.get("net_profit_yi") is None else str(r.get("net_profit_yi")),
+                        "—" if r.get("net_profit_yoy_pct") is None else str(r.get("net_profit_yoy_pct")),
+                        "—" if r.get("gross_margin_pct") is None else str(r.get("gross_margin_pct")),
+                        "—" if r.get("roe_pct") is None else str(r.get("roe_pct")),
+                        "—" if r.get("operating_cashflow_yi") is None else str(r.get("operating_cashflow_yi")),
+                        "—" if r.get("debt_ratio_pct") is None else str(r.get("debt_ratio_pct")),
+                    ]
+                    lines.append("| " + " | ".join(vals) + " |")
+            if ana.get("revenue_cagr_pct") is not None:
+                lines.append(
+                    f"- **确定性财务计算（{ana.get('year_span')}）**：营收复合增速 **{ana.get('revenue_cagr_pct'):+.2f}%**，"
+                    f"归母净利累计变动 **{ana.get('net_profit_delta_yi', 0):+.2f} 亿元**，最新净现比 **{ana.get('latest_cash_to_profit', '—')}**。"
+                )
+            if anns:
+                lines.append("- **巨潮最新官方公告**：")
+                for a in anns[:5]:
+                    lines.append(f"  - `{a.get('publish_date', '')}` {a.get('title', '')}")
+            blocks.append("\n".join(lines))
+        return "\n\n".join(blocks)
 
     @staticmethod
     def _format_sql_markdown(sql_res: SqlExecutionResult) -> str:
@@ -664,17 +853,19 @@ class FinSightAgentOrchestrator:
         sql_res: SqlExecutionResult | None,
         rag_hits: list[RetrievedChunk],
         memories: list[MemoryFact],
+        live_snapshots: list[dict[str, Any]] | None = None,
     ) -> list[dict[str, str]]:
         sql_block = (
             f"SQL 语句：`{sql_res.sql}`\n查询结果：\n{self._format_sql_markdown(sql_res)}"
             if (sql_res and sql_res.success and sql_res.rows)
-            else "无 SQL 查询结果"
+            else "无本地 SQL 查询结果"
         )
         rag_block = (
             "\n\n".join(f"{h.chunk.citation_label()} ({h.chunk.chunk_type}):\n{h.chunk.content[:900]}" for h in rag_hits[:4])
             if rag_hits
-            else "无年报原文片段"
+            else "无本地年报原文片段"
         )
+        live_block = self._format_live_snapshots_markdown(live_snapshots or []) or "无实时行情/热层财报数据"
         mem_block = "\n".join(f"- {m.content}" for m in memories) if memories else "无"
 
         return [
@@ -682,10 +873,10 @@ class FinSightAgentOrchestrator:
                 "role": "system",
                 "content": (
                     "你是资深 A 股基本面投研分析师。严格遵守以下纪律：\n"
-                    "1. 所有数字必须 100% 来自给定的 SQL 结果或年报原文片段，严禁编造任何数据。\n"
-                    "2. 引用年报原文结论时，必须在句末附带精确页码溯源，格式如 [贵州茅台 2025年报 P4]。\n"
+                    "1. 所有数字必须 100% 来自给定的 SQL 结果、实时行情/财报快照或年报原文片段，严禁编造任何数据。\n"
+                    "2. 引用本地年报原文结论时，必须在句末附带精确页码溯源，格式如 [贵州茅台 2025年报 P4]；引用实时数据时注明行情/公告日期。\n"
                     "3. 如用户有偏好记忆（如注重现金流/研发/稳健防御），在结论中自然呼应。\n"
-                    "4. 用简洁清晰的 Markdown 结构（核心结论、关键数据表、年报依据、风险提示）回答。"
+                    "4. 用简洁清晰的 Markdown 结构输出：核心结论、关键数据表、年报/公告依据、多空视角与风险提示。"
                 ),
             },
             {
@@ -694,7 +885,8 @@ class FinSightAgentOrchestrator:
                     f"用户问题：{query}\n\n"
                     f"【用户长期偏好记忆】\n{mem_block}\n\n"
                     f"【只读财务库 SQL 查询结果】\n{sql_block}\n\n"
-                    f"【年报原文混合检索证据】\n{rag_block}"
+                    f"【全市场热层实时行情、财报与巨潮最新公告】\n{live_block}\n\n"
+                    f"【本地年报原文混合检索证据】\n{rag_block}"
                 ),
             },
         ]
@@ -706,8 +898,9 @@ class FinSightAgentOrchestrator:
         sql_res: SqlExecutionResult | None,
         rag_hits: list[RetrievedChunk],
         memories: list[MemoryFact],
+        live_snapshots: list[dict[str, Any]] | None = None,
     ) -> tuple[str, int, int, float]:
-        messages = self._build_synthesis_messages(query, sql_res, rag_hits, memories)
+        messages = self._build_synthesis_messages(query, sql_res, rag_hits, memories, live_snapshots)
         t0 = time.perf_counter()
         res = self.llm.chat(messages, temperature=0.1, max_tokens=1600)
         ttft = round((time.perf_counter() - t0) * 1000, 2)
@@ -831,8 +1024,14 @@ class FinSightAgentOrchestrator:
         sql_res: SqlExecutionResult | None,
         rag_hits: list[RetrievedChunk],
         memories: list[MemoryFact],
+        live_snapshots: list[dict[str, Any]] | None = None,
     ) -> str:
         sections: list[str] = []
+
+        # 0) Hot-layer live market & audited financials (for any A-share stock)
+        if live_snapshots:
+            live_md = self._format_live_snapshots_markdown(live_snapshots)
+            sections.append(f"### 全市场实时行情、多年度财报与最新公告\n{live_md}")
 
         # 1) Quantitative SQL findings with deterministic financial trend insights
         if sql_res and sql_res.success and sql_res.rows:
@@ -978,8 +1177,9 @@ class FinSightAgentOrchestrator:
         plan: ResearchPlan = state["plan"]
         sql_res = state.get("sql_result")
         rag_hits = state.get("rag_hits") or []
+        live_snapshots = state.get("live_snapshots") or []
         memories = state.get("recalled_memories") or []
-        citations = self._build_citations(sql_res, rag_hits)
+        citations = self._build_citations(sql_res, rag_hits, live_snapshots)
         if citations:
             yield ("citations", [c.model_dump() for c in citations])
 
@@ -996,7 +1196,7 @@ class FinSightAgentOrchestrator:
             yield ("token", {"delta": answer})
             syn_detail = "out_of_scope_guardrail"
         elif self.llm.is_live:
-            messages = self._build_synthesis_messages(req.query, sql_res, rag_hits, memories)
+            messages = self._build_synthesis_messages(req.query, sql_res, rag_hits, memories, live_snapshots)
             syn_detail = "live_llm_streamed"
             try:
                 for delta in self.llm.stream_chat(messages, temperature=0.1, max_tokens=self.settings.llm_max_tokens):
@@ -1008,13 +1208,13 @@ class FinSightAgentOrchestrator:
                     yield ("token", {"delta": delta})
             except Exception:
                 if not chunks:
-                    fallback = self._synthesize_grounded_local(req.query, plan, sql_res, rag_hits, memories)
+                    fallback = self._synthesize_grounded_local(req.query, plan, sql_res, rag_hits, memories, live_snapshots)
                     first_token_ms = round((time.perf_counter() - t0) * 1000, 2)
                     chunks.append(fallback)
                     yield ("token", {"delta": fallback})
                     syn_detail = "live_llm_stream_fallback"
         else:
-            local_answer = self._synthesize_grounded_local(req.query, plan, sql_res, rag_hits, memories)
+            local_answer = self._synthesize_grounded_local(req.query, plan, sql_res, rag_hits, memories, live_snapshots)
             paragraphs = local_answer.split("\n\n")
             for idx, para in enumerate(paragraphs):
                 piece = para if idx == 0 else f"\n\n{para}"

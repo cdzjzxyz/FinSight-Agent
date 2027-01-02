@@ -153,10 +153,12 @@ async function submitCompanyIngest() {
         statusBox.style.color = "#34d399";
         state.metrics = [];
         state.pdfs = [];
-        if (typeof loadHealth === "function") loadHealth();
-        if (typeof loadHeroScope === "function") loadHeroScope();
-        if (document.getElementById("view-analytics").classList.contains("active")) loadAnalyticsData();
-        if (document.getElementById("view-pdflab").classList.contains("active")) loadPdfList();
+        await Promise.all([
+          loadHealth(),
+          loadHeroScope(),
+          loadAnalyticsData(),
+          loadPdfList(),
+        ]);
       } else if (job.status === "failed") {
         clearInterval(_ingestPollTimer);
         btn.disabled = false;
@@ -218,7 +220,7 @@ async function loadHealth() {
     const heroSub = document.getElementById("heroSub");
     if (heroSub && d.company_count) {
       const yrSpan = d.min_year && d.max_year ? `${d.min_year}–${d.max_year}` : "历年";
-      heroSub.textContent = `当前已接入 ${d.company_count} 家 A 股标的（${yrSpan} 审计财务库）与 ${d.pdf_count || 0} 份巨潮官方年报摘要，支持随时新增任意 A 股公司或补充新财年。`;
+      heroSub.textContent = `热层实时覆盖全市场 6,000+ 只 A 股（免入库即问行情 / 财报 / 公告）；冷层已深度入库 ${d.company_count} 家标的（${yrSpan}）与 ${d.pdf_count || 0} 份巨潮年报 PDF 原页溯源。`;
     }
   } catch (e) {
     document.getElementById("sysStatusText").textContent = "服务离线";
@@ -252,6 +254,7 @@ function formatTraceStep(payload) {
     planner: "任务规划",
     sql_researcher: "只读 SQL 查数",
     rag_researcher: "年报混合检索",
+    live_researcher: "全市场实时行情与财报",
     parallel_research: "并行子代理汇合",
     evidence_verifier: "证据与步数核验",
     synthesizer: "研报综合生成",
@@ -265,10 +268,14 @@ function formatTraceStep(payload) {
     const hist = det.match(/history_msgs=(\d+)/)?.[1] || "0";
     desc = `召回 ${rec} 条长期偏好 · ${hist} 条历史消息`;
   } else if (payload.node === "planner") {
-    const intentMap = { sql_only: "SQL 精确查数", rag_only: "年报混合检索", hybrid_research: "并行双引擎", out_of_scope: "边界护栏拦截" };
+    const intentMap = { sql_only: "SQL 精确查数", rag_only: "年报混合检索", hybrid_research: "并行双引擎", live_market: "全市场实时投研", out_of_scope: "边界护栏拦截" };
     const intent = intentMap[det.match(/intent=([a-z_]+)/)?.[1]] || "安全护栏";
-    const comps = det.match(/companies=\[([^\]]*)\]/)?.[1]?.replace(/'/g, "") || "";
+    const comps = (det.match(/companies=\[([^\]]*)\]/)?.[1] || det.match(/live_companies=\[([^\]]*)\]/)?.[1] || "").replace(/'/g, "");
     desc = comps ? `${intent} · 目标：${comps}` : intent;
+  } else if (payload.node === "live_researcher") {
+    const qs = det.match(/quotes=(\d+)/)?.[1] || "0";
+    const fs = det.match(/fins=(\d+)/)?.[1] || "0";
+    desc = `实时行情 ${qs} 只 · 多年度财报 ${fs} 条 + 巨潮最新公告`;
   } else if (payload.node === "sql_researcher") {
     const rows = det.match(/rows=(\d+)/)?.[1] || "0";
     const att = det.match(/attempts=(\d+)/)?.[1] || "1";
@@ -538,12 +545,17 @@ async function sendQuery() {
 
   const prose = document.createElement("div");
   prose.className = "prose";
-  prose.innerHTML = `<p style="color:var(--text-muted)">正在检索审计财务库与官方年报摘要…</p>`;
+  prose.innerHTML = `<p style="color:var(--text-muted)">正在检索全市场行情、审计财务库与官方年报摘要…</p>`;
+
+  const turnActions = document.createElement("div");
+  turnActions.className = "turn-actions";
+  turnActions.style.display = "none";
 
   turn.appendChild(qEl);
   turn.appendChild(disclosure);
   turn.appendChild(sourceStrip);
   turn.appendChild(prose);
+  turn.appendChild(turnActions);
   container.appendChild(turn);
   scroll.scrollTop = scroll.scrollHeight;
 
@@ -585,6 +597,8 @@ async function sendQuery() {
     let curEvent = "message";
     let sqlRowCount = 0;
     let pdfCitCount = 0;
+    let liveCompanies = [];
+    let lastSqlText = "";
 
     while (true) {
       const { value, done } = await reader.read();
@@ -601,7 +615,9 @@ async function sendQuery() {
           if (!raw) continue;
           const payload = JSON.parse(raw);
 
-          if (curEvent === "trace") {
+          if (curEvent === "plan") {
+            liveCompanies = Array.isArray(payload.live_companies) ? payload.live_companies : [];
+          } else if (curEvent === "trace") {
             const hl = payload.node === "parallel_research" ? "highlight" : "";
             const { label, desc } = formatTraceStep(payload);
             const stepHtml = `
@@ -613,6 +629,7 @@ async function sendQuery() {
             document.getElementById("inspTraceList").innerHTML += stepHtml;
           } else if (curEvent === "sql") {
             sqlRowCount = payload.row_count || 0;
+            lastSqlText = payload.sql || "";
             const sqlHtml = `
               <div class="sql-audit-meta">
                 <strong>${payload.guardrail_passed ? "只读 AST 护栏通过" : "护栏已拦截"} · 返回 ${payload.row_count} 行</strong>
@@ -628,6 +645,12 @@ async function sendQuery() {
               const isPdf = c.source_type === "annual_report" && c.company && c.fiscal_year && c.page_num;
               if (isPdf) {
                 return `<button type="button" class="source-chip" onclick="openPdfDrawer('${c.company}', ${c.fiscal_year}, ${c.page_num})"><span class="source-dot"></span>${escHtml(c.company)} ${c.fiscal_year}年报 · P${c.page_num}</button>`;
+              }
+              if (c.source_type === "live_market") {
+                if (c.url) {
+                  return `<a class="source-chip live" href="${escHtml(c.url)}" target="_blank" rel="noopener noreferrer"><span class="source-dot live"></span>${escHtml(c.label.replace(/^\[|\]$/g, ""))}</a>`;
+                }
+                return `<span class="source-chip live"><span class="source-dot live"></span>${escHtml(c.label.replace(/^\[|\]$/g, ""))}</span>`;
               }
               return `<span class="source-chip db"><span class="source-dot db"></span>审计财务库 · ${sqlRowCount || ""}条</span>`;
             }).join("");
@@ -655,6 +678,7 @@ async function sendQuery() {
               sql_only: "只读 SQL 精确查数完成",
               rag_only: "年报混合检索与重排完成",
               hybrid_research: "并行双引擎研究完成",
+              live_market: "全市场实时行情与财报投研完成",
               out_of_scope: "安全与防幻觉护栏已拦截",
             };
             if (payload.intent === "out_of_scope") statusDot.classList.add("guard");
@@ -662,9 +686,28 @@ async function sendQuery() {
             const parts = [];
             if (sqlRowCount) parts.push(`SQL ${sqlRowCount}行`);
             if (pdfCitCount) parts.push(`年报 ${pdfCitCount}页`);
+            if (liveCompanies.length) parts.push(`实时 ${liveCompanies.length}股`);
             parts.push(`${payload.steps_used}步`);
             parts.push(`${payload.total_latency_ms}ms`);
             summaryMeta.textContent = parts.join(" · ");
+
+            // Render export memo button + one-click deep ingest button for live-queried A-share stocks
+            if (answerText && payload.intent !== "out_of_scope") {
+              const btns = [];
+              btns.push(`<button type="button" class="turn-action-btn" data-export="1">导出研报 (.md)</button>`);
+              const localCodes = new Set((state.companies || []).map(c => c.stock_code));
+              for (const lc of liveCompanies) {
+                if (lc.stock_code && !localCodes.has(lc.stock_code)) {
+                  btns.push(`<button type="button" class="turn-action-btn accent" onclick="quickIngestStock('${escHtml(lc.stock_code)}')">+ 一键深度入库 ${escHtml(lc.company_name || lc.stock_code)} (${escHtml(lc.stock_code)})</button>`);
+                }
+              }
+              turnActions.innerHTML = btns.join("");
+              turnActions.style.display = "flex";
+              const expBtn = turnActions.querySelector("[data-export]");
+              if (expBtn) {
+                expBtn.addEventListener("click", () => exportResearchMemo(q, answerText, lastSqlText));
+              }
+            }
             refreshMemory();
           }
         }
@@ -675,6 +718,28 @@ async function sendQuery() {
   } finally {
     btn.disabled = false;
   }
+}
+
+function quickIngestStock(code) {
+  openIngestModal();
+  const codeInput = document.getElementById("ingestStockCode");
+  const yrInput = document.getElementById("ingestYears");
+  if (codeInput) codeInput.value = code;
+  if (yrInput) yrInput.value = "";
+  submitCompanyIngest();
+}
+
+function exportResearchMemo(question, markdownBody, sqlText) {
+  const ts = new Date().toISOString().slice(0, 19).replace("T", " ");
+  let md = `# FinSight 投研备忘录\n\n- **生成时间**：${ts}\n- **研究问题**：${question}\n\n---\n\n${markdownBody}\n`;
+  if (sqlText) {
+    md += `\n---\n\n### 附录：只读审计 SQL\n\`\`\`sql\n${sqlText}\n\`\`\`\n`;
+  }
+  const blob = new Blob(["\uFEFF" + md], { type: "text/markdown;charset=utf-8;" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `finsight_memo_${Date.now()}.md`;
+  a.click();
 }
 
 // ==================== LONG-TERM MEMORY ====================

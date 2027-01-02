@@ -230,11 +230,6 @@ function switchView(view) {
   }
 }
 
-function setMode(mode) {
-  state.mode = mode;
-  document.querySelectorAll(".seg-btn").forEach(b => b.classList.toggle("active", b.dataset.mode === mode));
-}
-
 function toggleSidebar() {
   document.querySelector(".app-shell").classList.toggle("sidebar-collapsed");
   setTimeout(() => Object.values(charts).forEach(c => c && !c.isDisposed() && c.resize()), 200);

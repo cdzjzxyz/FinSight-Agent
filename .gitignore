@@ -12,6 +12,8 @@ venv/
 data/chroma_db/
 data/finsight.db
 data/memory.db
+data/finsight_memory.db
+data/a_share_directory_cache.json
 data/pdfs/*.pdf
 !data/pdfs/.gitkeep
 eval/results/*.json

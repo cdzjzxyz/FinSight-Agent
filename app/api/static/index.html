@@ -4,7 +4,7 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>FinSight · A股财报智能投研终端</title>
-<link rel="stylesheet" href="/static/app.css?v=10" />
+<link rel="stylesheet" href="/static/app.css?v=11" />
 </head>
 <body>
 <div class="app-shell">
@@ -292,10 +292,11 @@
                   <button class="mini-tab" data-sort="turnover" onclick="loadLeaderboard('turnover')">换手率榜</button>
                   <button class="mini-tab" data-sort="covered" onclick="loadLeaderboard('covered')">已入库财报</button>
                 </div>
-                <input id="lbSearchInput" class="field-input compact" placeholder="筛选代码 / 名称…" oninput="renderLeaderboardTable()" />
+                <input id="lbSearchInput" class="field-input compact" placeholder="筛选代码 / 名称…" oninput="resetPager('lb');renderLeaderboardTable()" />
               </div>
             </div>
             <div class="table-wrap" id="leaderboardTableWrap"></div>
+            <div class="pager-bar" id="lbPager"></div>
           </div>
 
           <!-- Audited Financial Table -->
@@ -303,10 +304,13 @@
             <div class="panel-head">
               <div>
                 <div class="panel-title" id="finTablePanelTitle">审计财务总表</div>
-                <div class="panel-desc">点击列头排序，点击公司名进入个股终端，支持导出 CSV</div>
+                <div class="panel-desc">点击列头排序，点击公司名进入个股终端，支持按公司/财年筛选与导出 CSV</div>
               </div>
               <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-                <select id="tblCompFilter" class="select-dark" onchange="renderFinancialTable()">
+                <select id="tblYearFilter" class="select-dark" onchange="resetPager('fin');renderFinancialTable()">
+                  <option value="">全部财年</option>
+                </select>
+                <select id="tblCompFilter" class="select-dark" onchange="resetPager('fin');renderFinancialTable()">
                   <option value="">全部公司</option>
                 </select>
                 <button class="ghost-btn" style="height:32px;" onclick="openIngestModal()">+ 新增 / 更新</button>
@@ -314,6 +318,7 @@
               </div>
             </div>
             <div class="table-wrap" id="financialTableWrap"></div>
+            <div class="pager-bar" id="finTablePager"></div>
           </div>
         </div>
       </div>
@@ -438,11 +443,12 @@
                   <div class="panel-desc" id="pdfCorpusMeta">正在统计 PDF 文档、页数与解析分块…</div>
                 </div>
                 <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-                  <input id="pdfFilterInput" class="field-input compact" placeholder="筛选公司 / 年份…" oninput="renderPdfInventoryTable()" />
+                  <input id="pdfFilterInput" class="field-input compact" placeholder="筛选公司 / 年份…" oninput="resetPager('pdf');renderPdfInventoryTable()" />
                   <button class="ghost-btn" style="height:32px;" onclick="openIngestModal()">+ 新增年报</button>
                 </div>
               </div>
               <div class="table-wrap" id="pdfInventoryWrap"></div>
+              <div class="pager-bar" id="pdfPager"></div>
             </div>
 
             <div class="panel">
@@ -570,13 +576,14 @@
                 <div class="panel-desc">展示各轮次真实通过/失分标记，点击右侧跳转「智能投研」现场实测</div>
               </div>
               <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-                <input id="evalSearchInput" class="field-input compact" placeholder="搜索考题 / 锚点…" oninput="renderEvalDatasetTable()" />
-                <select id="evalCatFilter" class="select-dark" onchange="renderEvalDatasetTable()">
+                <input id="evalSearchInput" class="field-input compact" placeholder="搜索考题 / 锚点…" oninput="resetPager('eval');renderEvalDatasetTable()" />
+                <select id="evalCatFilter" class="select-dark" onchange="resetPager('eval');renderEvalDatasetTable()">
                   <option value="">全部分类</option>
                 </select>
               </div>
             </div>
             <div class="table-wrap" id="evalDatasetTableWrap"></div>
+            <div class="pager-bar" id="evalPager"></div>
           </div>
         </div>
       </div>
@@ -732,6 +739,6 @@
 </div>
 
 <script src="/static/vendor/echarts.min.js"></script>
-<script src="/static/app.js?v=10"></script>
+<script src="/static/app.js?v=11"></script>
 </body>
 </html>

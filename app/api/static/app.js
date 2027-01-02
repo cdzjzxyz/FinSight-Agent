@@ -29,6 +29,12 @@ const state = {
   evalBadCaseRound: "",
   sortKey: "revenue_yi",
   sortAsc: false,
+  pagers: {
+    fin: { page: 1, size: 10 },
+    lb: { page: 1, size: 10 },
+    pdf: { page: 1, size: 10 },
+    eval: { page: 1, size: 10 },
+  },
   lastRun: { traces: [], sql: null, citations: [] },
   watchlist: [],
 };
@@ -90,6 +96,86 @@ function _cnChgClass(v) {
   const n = Number(v);
   if (Number.isNaN(n) || n === 0) return "";
   return n > 0 ? "cn-up" : "cn-down";
+}
+
+// ==================== SHARED TABLE PAGINATION ====================
+
+function resetPager(key) {
+  if (state.pagers[key]) state.pagers[key].page = 1;
+}
+
+function paginateRows(key, rows) {
+  const p = state.pagers[key] || { page: 1, size: 10 };
+  const total = rows.length;
+  const totalPages = Math.max(1, Math.ceil(total / p.size));
+  if (p.page > totalPages) p.page = totalPages;
+  if (p.page < 1) p.page = 1;
+  const start = (p.page - 1) * p.size;
+  return {
+    slice: rows.slice(start, start + p.size),
+    page: p.page,
+    size: p.size,
+    total,
+    totalPages,
+    startIdx: total ? start + 1 : 0,
+    endIdx: Math.min(total, start + p.size),
+  };
+}
+
+function _rerenderPagerTable(key) {
+  if (key === "fin") renderFinancialTable();
+  else if (key === "lb") renderLeaderboardTable();
+  else if (key === "pdf") renderPdfInventoryTable();
+  else if (key === "eval") renderEvalDatasetTable();
+}
+
+function goToPage(key, page) {
+  const p = state.pagers[key];
+  if (!p) return;
+  p.page = Math.max(1, Number(page) || 1);
+  _rerenderPagerTable(key);
+}
+
+function setPageSize(key, size) {
+  const p = state.pagers[key];
+  if (!p) return;
+  p.size = Math.max(1, Number(size) || 10);
+  p.page = 1;
+  _rerenderPagerTable(key);
+}
+
+function renderPager(key, elId, pg, sizeOptions = [10, 20, 50]) {
+  const el = document.getElementById(elId);
+  if (!el) return;
+  if (!pg.total) {
+    el.style.display = "none";
+    el.innerHTML = "";
+    return;
+  }
+  el.style.display = "flex";
+  const pageNums = [];
+  for (let i = 1; i <= pg.totalPages; i++) {
+    if (i === 1 || i === pg.totalPages || Math.abs(i - pg.page) <= 1) pageNums.push(i);
+    else if (pageNums[pageNums.length - 1] !== "...") pageNums.push("...");
+  }
+  const numBtns = pageNums.map(n =>
+    n === "..."
+      ? `<span class="pager-ellipsis">…</span>`
+      : `<button type="button" class="pager-btn ${n === pg.page ? "active" : ""}" onclick="goToPage('${key}', ${n})">${n}</button>`
+  ).join("");
+  const sizeOpts = sizeOptions.map(s => `<option value="${s}" ${s === pg.size ? "selected" : ""}>${s} 条/页</option>`).join("");
+  el.innerHTML = `
+    <div class="pager-left">
+      <span class="pager-info">显示 ${pg.startIdx}–${pg.endIdx} / 共 ${pg.total} 条</span>
+      <select class="select-dark pager-size" aria-label="每页条数" onchange="setPageSize('${key}', this.value)">${sizeOpts}</select>
+    </div>
+    <div class="pager-right">
+      <div class="pager-btns">
+        <button type="button" class="pager-btn" ${pg.page <= 1 ? "disabled" : ""} onclick="goToPage('${key}', ${pg.page - 1})">上一页</button>
+        ${numBtns}
+        <button type="button" class="pager-btn" ${pg.page >= pg.totalPages ? "disabled" : ""} onclick="goToPage('${key}', ${pg.page + 1})">下一页</button>
+      </div>
+    </div>`;
 }
 
 function ensureChart(key, elId) {
@@ -654,6 +740,7 @@ function renderSectorChart() {
 
 async function loadLeaderboard(sort) {
   state.leaderboardSort = sort;
+  resetPager("lb");
   document.querySelectorAll("#lbTabs .mini-tab").forEach(b => b.classList.toggle("active", b.dataset.sort === sort));
   const wrap = document.getElementById("leaderboardTableWrap");
   if (wrap) wrap.innerHTML = `<div style="padding:14px;color:var(--text-muted);font-size:12.5px;">正在加载实时榜单…</div>`;
@@ -693,11 +780,13 @@ function renderLeaderboardTable() {
   const rows = state.leaderboardRows.filter(r => !kw || r.stock_code.includes(kw) || String(r.company_name || "").toLowerCase().includes(kw));
   if (!rows.length) {
     wrap.innerHTML = `<div style="padding:14px;color:var(--text-muted);font-size:12.5px;">无匹配标的</div>`;
+    renderPager("lb", "lbPager", { total: 0 });
     return;
   }
-  const trs = rows.map((r, idx) => `
+  const pg = paginateRows("lb", rows);
+  const trs = pg.slice.map((r, idx) => `
     <tr style="cursor:pointer;" onclick="openStockTerminal('${escHtml(r.stock_code)}','${escHtml(r.company_name)}')">
-      <td class="mono" style="color:var(--text-muted);">${idx + 1}</td>
+      <td class="mono" style="color:var(--text-muted);">${pg.startIdx + idx}</td>
       <td><button type="button" class="tbl-stock-link">${escHtml(r.company_name)}</button> ${localSet.has(r.stock_code) ? `<span class="sth-pill local" style="margin-left:4px;">已入库</span>` : ""}</td>
       <td class="mono" style="color:var(--text-muted);">${escHtml(r.stock_code)}</td>
       <td class="num-col ${_cnChgClass(r.change_pct)}">${_fmtNum(r.price, 2)}</td>
@@ -713,6 +802,7 @@ function renderLeaderboardTable() {
       <thead><tr><th>#</th><th>股票</th><th>代码</th><th class="num-col">最新价</th><th class="num-col">涨跌幅</th><th class="num-col">成交额(亿)</th><th class="num-col">换手率</th><th class="num-col">PE(TTM)</th><th class="num-col">PB</th><th class="num-col">总市值</th></tr></thead>
       <tbody>${trs}</tbody>
     </table>`;
+  renderPager("lb", "lbPager", pg, [10, 20]);
 }
 
 // ==================== ANALYTICS (LOCAL FINANCIALS + LIVE VALUATION) ====================
@@ -733,6 +823,13 @@ function hydrateAnalyticsControls() {
       const prevYr = barYrSel.value;
       barYrSel.innerHTML = yearsDesc.map(y => `<option value="${y}">${y}</option>`).join("");
       barYrSel.value = yearsDesc.includes(Number(prevYr)) ? prevYr : String(yearsDesc[0]);
+    }
+    const tblYrSel = document.getElementById("tblYearFilter");
+    if (tblYrSel) {
+      const prevTblYr = tblYrSel.value;
+      tblYrSel.innerHTML = `<option value="">全部 ${yearsDesc.length} 个财年</option>` +
+        yearsDesc.map(y => `<option value="${y}">${y} 年</option>`).join("");
+      if (prevTblYr) tblYrSel.value = prevTblYr;
     }
     const tableTitle = document.getElementById("finTablePanelTitle");
     if (tableTitle) tableTitle.textContent = `${yearsDesc[yearsDesc.length - 1]}–${yearsDesc[0]} 审计财务总表`;
@@ -876,6 +973,7 @@ function renderAnalyticsCharts() {
 function sortFinTable(key) {
   if (state.sortKey === key) state.sortAsc = !state.sortAsc;
   else { state.sortKey = key; state.sortAsc = false; }
+  resetPager("fin");
   renderFinancialTable();
 }
 
@@ -883,13 +981,18 @@ function renderFinancialTable() {
   const wrap = document.getElementById("financialTableWrap");
   if (!wrap) return;
   const filterComp = document.getElementById("tblCompFilter")?.value || "";
-  const rows = state.metrics.filter(m => !filterComp || m.company_name === filterComp);
+  const filterYear = document.getElementById("tblYearFilter")?.value || "";
+  const rows = state.metrics.filter(m =>
+    (!filterComp || m.company_name === filterComp) &&
+    (!filterYear || String(m.fiscal_year) === filterYear)
+  );
   rows.sort((a, b) => {
     const av = a[state.sortKey] ?? -999999;
     const bv = b[state.sortKey] ?? -999999;
     return state.sortAsc ? (av > bv ? 1 : -1) : (av < bv ? 1 : -1);
   });
 
+  const pg = paginateRows("fin", rows);
   const cols = [
     ["company_name", "公司", false],
     ["fiscal_year", "财年", true],
@@ -906,7 +1009,7 @@ function renderFinancialTable() {
   const th = cols.map(([k, lbl, isNum]) =>
     `<th class="${isNum ? "num-col" : ""}" style="cursor:pointer" onclick="sortFinTable('${k}')">${lbl}${state.sortKey === k ? (state.sortAsc ? " ↑" : " ↓") : ""}</th>`
   ).join("");
-  const trs = rows.map(r => `<tr>${cols.map(([k, _, isNum]) => {
+  const trs = pg.slice.map(r => `<tr>${cols.map(([k, _, isNum]) => {
     if (k === "company_name") {
       return `<td><button type="button" class="tbl-stock-link" onclick="openStockTerminal('${escHtml(r.stock_code)}','${escHtml(r.company_name)}')">${escHtml(r.company_name)}</button></td>`;
     }
@@ -917,6 +1020,7 @@ function renderFinancialTable() {
     return `<td class="${cls.join(" ")}">${v === null || v === undefined ? "—" : v}</td>`;
   }).join("")}</tr>`).join("");
   wrap.innerHTML = `<table class="fin-table"><thead><tr>${th}</tr></thead><tbody>${trs}</tbody></table>`;
+  renderPager("fin", "finTablePager", pg, [10, 20, 50]);
 }
 
 function exportFinancialCsv() {
@@ -1292,7 +1396,8 @@ function renderPdfInventoryTable() {
   if (!wrap) return;
   const kw = (document.getElementById("pdfFilterInput")?.value || "").trim().toLowerCase();
   const rows = state.pdfs.filter(p => !kw || p.company.toLowerCase().includes(kw) || p.stock_code.includes(kw) || String(p.fiscal_year).includes(kw));
-  const trs = rows.map(p => {
+  const pg = paginateRows("pdf", rows);
+  const trs = pg.slice.map(p => {
     const idx = state.pdfs.indexOf(p);
     return `
       <tr style="cursor:pointer;" onclick="jumpToPdfDoc(${idx})">
@@ -1311,6 +1416,7 @@ function renderPdfInventoryTable() {
       <thead><tr><th>公司</th><th>代码</th><th class="num-col">财年</th><th class="num-col">页数</th><th class="num-col">体积</th><th class="num-col">总切片</th><th class="num-col">表格块</th><th>来源</th></tr></thead>
       <tbody>${trs}</tbody>
     </table>`;
+  renderPager("pdf", "pdfPager", pg, [10, 20, 50]);
 }
 
 function jumpToPdfDoc(idx) {
@@ -1616,7 +1722,8 @@ function renderEvalDatasetTable() {
     return true;
   });
 
-  const trs = rows.map(item => {
+  const pg = paginateRows("eval", rows);
+  const trs = pg.slice.map(item => {
     const badges = rounds.map((_, idx) => {
       const ok = !badSets[idx].has(item.id);
       return `<span class="rd-badge ${ok ? "ok" : "fail"}" title="Round ${idx + 1}: ${ok ? "通过" : "失分"}">${ok ? "✓" : "✗"}</span>`;
@@ -1632,6 +1739,7 @@ function renderEvalDatasetTable() {
       </tr>`;
   }).join("");
   wrap.innerHTML = `<table class="fin-table"><thead><tr><th>ID</th><th>分类</th><th>R1 / R2 / R3</th><th>考题内容</th><th>核验锚点</th><th>操作</th></tr></thead><tbody>${trs}</tbody></table>`;
+  renderPager("eval", "evalPager", pg, [10, 20, 60]);
 }
 
 // ==================== INGEST MODAL & RUNTIME LLM CONFIG ====================

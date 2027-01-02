@@ -21,7 +21,7 @@ class Settings(BaseSettings):
     llm_model: str = "deepseek-chat"
     llm_timeout_seconds: int = 90
     llm_temperature: float = 0.1
-    llm_max_tokens: int = 2800
+    llm_max_tokens: int = 3600
 
     # Optional external embedding / rerank API
     embedding_api_key: str = ""
@@ -39,11 +39,12 @@ class Settings(BaseSettings):
     memory_db_path: str = str(BASE_DIR / "data" / "memory.db")
     pdf_dir: str = str(BASE_DIR / "data" / "pdfs")
 
-    # Agent guardrails
+    # Agent guardrails & live market hot-layer toggle
     max_agent_steps: int = 6
     max_sql_retries: int = 2
     sql_row_limit: int = 50
     rag_top_k: int = 5
+    enable_live_market: bool = True
 
     @property
     def has_live_llm(self) -> bool:

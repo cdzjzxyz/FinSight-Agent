@@ -4,7 +4,7 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>FinSight · A股财报智能投研终端</title>
-<link rel="stylesheet" href="/static/app.css?v=3" />
+<link rel="stylesheet" href="/static/app.css?v=4" />
 </head>
 <body>
 <div class="app-shell">
@@ -77,7 +77,7 @@
           <div class="sp-row"><span>官方年报切片</span><strong id="spRag">—</strong></div>
           <div class="sp-row"><span>会话与缓存</span><strong id="spCache">—</strong></div>
           <div class="sp-row"><span>推理引擎</span><strong id="spModel">—</strong></div>
-          <div class="sp-row"><span>MCP 工具服务</span><strong>5 Tools</strong></div>
+          <div class="sp-row"><span>MCP 工具服务</span><strong>6 Tools</strong></div>
         </div>
         <button class="status-trigger" onclick="toggleStatusPopover(event)" title="查看系统运行状态详情">
           <span class="status-trigger-left">
@@ -149,8 +149,8 @@
                 <span class="suggest-left"><span class="suggest-tag">双引擎</span>结合近四年营收、净利润变化和年报主营业务，分析科大讯飞的业绩与星火大模型进展</span>
                 <span class="suggest-arrow">→</span>
               </button>
-              <button class="suggest-row" onclick="askPreset('对比比亚迪、宁德时代、恒瑞医药 2025 年的研发费用和研发费用率')">
-                <span class="suggest-left"><span class="suggest-tag">SQL 对比</span>对比比亚迪、宁德时代、恒瑞医药 2025 年的研发费用和研发费用率</span>
+              <button class="suggest-row" onclick="askPreset('分析 601012 隆基绿能的最新实时行情、估值、近四年财务业绩与最新公告，并给出多空视角')">
+                <span class="suggest-left"><span class="suggest-tag">全市场实时</span>免入库直问任意 A 股：分析 601012 隆基绿能的实时行情、财报与最新公告</span>
                 <span class="suggest-arrow">→</span>
               </button>
               <button class="suggest-row" onclick="askPreset('宁德时代 2025 年利润分配与现金分红预案是什么？请附年报页码')">
@@ -505,6 +505,6 @@ ORDER BY net_profit_yi DESC</textarea>
   </div>
 </div>
 
-<script src="/static/app.js?v=3"></script>
+<script src="/static/app.js?v=4"></script>
 </body>
 </html>

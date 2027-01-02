@@ -327,7 +327,7 @@ def test_dynamic_company_and_future_year_support(tmp_path: Path):
         assert r_rank.sql_result is not None and "2027" in r_rank.sql_result.sql
         assert "1950" in r_rank.answer
 
-        # 3. Truly uncovered company still triggers anti-hallucination guardrail & lists dynamic DB scope
+        # 3. Truly uncovered non-A-share company still triggers anti-hallucination guardrail & lists dynamic DB scope
         r_oos = orch.run(ChatRequest(query="特斯拉 2027 年营收是多少？", use_cache=False))
         assert r_oos.intent == "out_of_scope"
         assert "五粮液（000858）" in r_oos.answer
@@ -336,5 +336,76 @@ def test_dynamic_company_and_future_year_support(tmp_path: Path):
         COMPANY_ALIASES.clear()
         COMPANY_ALIASES.update(orig_aliases)
         long_term_memory.KNOWN_COMPANIES[:] = orig_known
+
+
+def test_ingest_manager_uses_settings_database_url_and_live_market_dual_track(tmp_path: Path):
+    """Verify CompanyIngestManager honors DATABASE_URL and LangGraph live_market dual-track works offline."""
+    from app.agent.graph import FinSightAgentOrchestrator
+    from app.ingest.service import resolve_sqlite_db_path
+    from app.market.live_tools import (
+        LiveAShareMarketClient,
+        compute_deterministic_analytics,
+        parse_tencent_quote,
+    )
+    from app.schemas import ChatRequest
+
+    custom_db = tmp_path / "custom_dir" / "live_test.db"
+    custom_db.parent.mkdir(parents=True, exist_ok=True)
+    seed_sqlite_from_init_sql(sqlite_path=custom_db)
+    assert resolve_sqlite_db_path(f"sqlite:///{custom_db.as_posix()}") == custom_db
+
+    # Verify Tencent quote parser + deterministic financial analytics
+    sample_raw = (
+        'v_sh601012="1~隆基绿能~601012~10.05~9.60~9.60~887392~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0~0'
+        '~20260430150000~0.45~4.69~10.12~9.58~0~0~0~1.17~-12.50~0~0~0~0~761.60~761.60~1.22~0";'
+    )
+    q = parse_tencent_quote(sample_raw, "601012")
+    assert q is not None
+    assert q["company_name"] == "隆基绿能"
+    assert q["price"] == 10.05
+    assert q["total_mkt_cap_yi"] == 761.6
+
+    ana = compute_deterministic_analytics(
+        [
+            {"fiscal_year": 2023, "revenue_yi": 1294.98, "net_profit_yi": 107.51, "operating_cashflow_yi": 81.17, "cash_to_profit_ratio": 0.75},
+            {"fiscal_year": 2024, "revenue_yi": 825.82, "net_profit_yi": -86.18, "operating_cashflow_yi": -30.50, "cash_to_profit_ratio": 0.35},
+        ]
+    )
+    assert ana["latest_year"] == 2024
+    assert ana["revenue_cagr_pct"] < 0
+
+    class MockLiveMarketClient(LiveAShareMarketClient):
+        def resolve_stocks_in_query(self, query, exclude_names=None, allow_network=True):
+            if "隆基绿能" in query or "601012" in query:
+                return [{"stock_code": "601012", "company_name": "隆基绿能", "org_id": "gssh0601012", "exchange": "SSE", "cninfo_column": "sse"}]
+            return []
+
+        def get_snapshot(self, stock_code, company_name=None, *, include_financials=True, ttl_seconds=300):
+            return {
+                "stock_code": stock_code,
+                "company_name": company_name or "隆基绿能",
+                "exchange": "SSE",
+                "quote": q,
+                "financials": [
+                    {"fiscal_year": 2024, "revenue_yi": 825.82, "revenue_yoy_pct": -36.23, "net_profit_yi": -86.18, "net_profit_yoy_pct": -180.16, "gross_margin_pct": 7.44, "roe_pct": -13.1, "operating_cashflow_yi": -30.5, "debt_ratio_pct": 59.8}
+                ],
+                "analytics": ana,
+                "announcements": [{"publish_date": "2026-04-29", "title": "2025年年度报告摘要", "pdf_url": "https://static.cninfo.com.cn/mock.pdf"}],
+                "fetched_at": "2026-05-01 10:00:00",
+            }
+
+    settings = Settings(
+        database_url=f"sqlite:///{custom_db.as_posix()}",
+        chroma_persist_dir=str(tmp_path / "chroma_live"),
+        memory_db_path=str(tmp_path / "mem_live.db"),
+        pdf_dir=str(tmp_path / "pdfs_live"),
+        llm_api_key="",
+        enable_live_market=True,
+    )
+    orch = FinSightAgentOrchestrator(settings=settings, market_client=MockLiveMarketClient(settings))
+    resp = orch.run(ChatRequest(query="分析 601012 隆基绿能的最新实时行情和财报表现", use_cache=False))
+    assert resp.intent == "live_market"
+    assert "隆基绿能" in resp.answer and "10.05" in resp.answer and "825.82" in resp.answer
+    assert any(c.source_type == "live_market" for c in resp.citations)
 
 

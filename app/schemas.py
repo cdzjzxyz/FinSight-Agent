@@ -56,23 +56,27 @@ class NodeTrace(BaseModel):
 class ResearchPlan(BaseModel):
     """DeerFlow-inspired structured research plan produced by Planner."""
 
-    intent: Literal["sql_only", "rag_only", "hybrid_research", "out_of_scope"]
+    intent: Literal["sql_only", "rag_only", "hybrid_research", "live_market", "out_of_scope"]
     companies: list[str] = Field(default_factory=list)
+    live_companies: list[dict[str, str]] = Field(default_factory=list)
     years: list[int] = Field(default_factory=list)
     metrics: list[str] = Field(default_factory=list)
     sub_tasks: list[str] = Field(default_factory=list)
     rag_subquery: str = ""
     need_sql: bool = False
     need_rag: bool = False
+    need_live: bool = False
     rationale: str = ""
 
 
 class Citation(BaseModel):
-    source_type: Literal["annual_report", "financial_db"]
+    source_type: Literal["annual_report", "financial_db", "live_market"]
     label: str
     company: str = ""
+    stock_code: str = ""
     fiscal_year: int | None = None
     page_num: int | None = None
+    url: str = ""
     excerpt: str = ""
 
 

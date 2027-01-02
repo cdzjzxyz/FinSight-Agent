@@ -72,11 +72,11 @@ def search_annual_report(
     top_k: int = 4,
 ) -> str:
     """
-    Search official CNINFO A-share Annual Report Summaries (2024-2025) using table-aware Markdown
-    parsing + BM25 & ChromaDB hybrid retrieval + Rerank. Always returns exact page citations.
+    Search official CNINFO A-share Annual Report Summaries across all ingested companies & fiscal years
+    using table-aware Markdown parsing + BM25 & ChromaDB hybrid retrieval + Rerank. Always returns page citations.
     """
     companies = [company] if company else extract_companies(query)
-    years = [fiscal_year] if fiscal_year in {2024, 2025} else None
+    years = [fiscal_year] if 2000 <= fiscal_year <= 2099 else None
     hits = _get_rag().retrieve_hybrid_rerank(
         query=query,
         top_k=max(1, min(top_k, 10)),
@@ -103,13 +103,25 @@ def search_annual_report(
 @mcp.tool()
 def compare_companies_metrics(
     companies: list[str],
-    fiscal_year: int = 2025,
+    fiscal_year: int = 0,
 ) -> str:
     """
     Compare key audited financial metrics (revenue, net profit, gross margin, ROE, R&D expense & ratio,
-    operating cash flow, debt ratio) across multiple A-share companies for a given fiscal year (2022-2025).
+    operating cash flow, debt ratio) across multiple A-share companies for any ingested fiscal year
+    (defaults to the latest fiscal year available in the database when fiscal_year=0).
     """
-    valid_year = fiscal_year if fiscal_year in {2022, 2023, 2024, 2025} else 2025
+    executor = _get_sql()
+    if 2000 <= fiscal_year <= 2099:
+        valid_year = fiscal_year
+    else:
+        yr_res = executor.execute_readonly(
+            "SELECT MAX(fiscal_year) AS max_year FROM financial_annual_metrics LIMIT 1"
+        )
+        valid_year = (
+            int(yr_res.rows[0]["max_year"])
+            if (yr_res.success and yr_res.rows and yr_res.rows[0].get("max_year") is not None)
+            else 2025
+        )
     clean_companies = [c.replace("'", "") for c in companies if c.strip()]
     where_comp = ""
     if clean_companies:
@@ -120,25 +132,25 @@ def compare_companies_metrics(
         "net_profit_yi, net_profit_yoy_pct, gross_margin_pct, roe_pct, "
         "rd_expense_yi, rd_ratio_pct, operating_cashflow_yi, debt_ratio_pct "
         f"FROM financial_annual_metrics WHERE fiscal_year = {valid_year} {where_comp} "
-        "ORDER BY revenue_yi DESC LIMIT 20"
+        "ORDER BY revenue_yi DESC LIMIT 50"
     )
-    res = _get_sql().execute_readonly(sql)
+    res = executor.execute_readonly(sql)
     return json.dumps(res.model_dump(), ensure_ascii=False, indent=2)
 
 
 @mcp.tool()
 def get_company_overview(company_name: str = "") -> str:
-    """List covered A-share companies and their 2022-2025 multi-year financial summary."""
+    """List all dynamically ingested A-share companies and their multi-year financial summary."""
     clean = company_name.replace("'", "").strip()
     if clean:
         sql = (
             "SELECT c.stock_code, c.company_name, c.industry, c.headquarters, "
             "f.fiscal_year, f.revenue_yi, f.net_profit_yi, f.gross_margin_pct, f.roe_pct "
             "FROM companies c JOIN financial_annual_metrics f ON c.stock_code = f.stock_code "
-            f"WHERE c.company_name = '{clean}' ORDER BY f.fiscal_year ASC LIMIT 10"
+            f"WHERE c.company_name = '{clean}' ORDER BY f.fiscal_year ASC LIMIT 50"
         )
     else:
-        sql = "SELECT stock_code, company_name, full_name, exchange, industry, headquarters FROM companies ORDER BY stock_code LIMIT 20"
+        sql = "SELECT stock_code, company_name, full_name, exchange, industry, headquarters FROM companies ORDER BY stock_code LIMIT 50"
     res = _get_sql().execute_readonly(sql)
     return json.dumps(res.model_dump(), ensure_ascii=False, indent=2)
 

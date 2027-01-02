@@ -16,6 +16,7 @@ Endpoints:
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime
 import json
 import time
 from functools import lru_cache
@@ -81,7 +82,10 @@ def get_ingest_manager() -> CompanyIngestManager:
 
 class CompanyIngestRequest(BaseModel):
     stock_code: str = Field(..., min_length=6, max_length=6, description="6位A股代码，例如 601318")
-    years: list[int] = Field(default_factory=lambda: [2024, 2025])
+    years: list[int] = Field(
+        default_factory=lambda: [datetime.now().year - 2, datetime.now().year - 1],
+        description="需要拉取年报摘要 PDF 的财年列表（动态默认为最近两个财年）",
+    )
 
 
 class MemoryUpsertRequest(BaseModel):
@@ -133,20 +137,34 @@ def health() -> dict[str, Any]:
 
 @app.get("/api/companies")
 def list_companies() -> dict[str, Any]:
+    from sqlalchemy import text
+
     orch = get_orchestrator()
-    comp_res = orch.sql_engine.executor.execute_readonly(
-        "SELECT stock_code, company_name, full_name, exchange, industry, headquarters "
-        "FROM companies ORDER BY stock_code LIMIT 20"
-    )
-    met_res = orch.sql_engine.executor.execute_readonly(
-        "SELECT stock_code, company_name, fiscal_year, revenue_yi, revenue_yoy_pct, "
-        "net_profit_yi, net_profit_yoy_pct, gross_margin_pct, roe_pct, rd_expense_yi, "
-        "rd_ratio_pct, operating_cashflow_yi, debt_ratio_pct "
-        "FROM financial_annual_metrics ORDER BY stock_code, fiscal_year LIMIT 50"
-    )
+    engine = orch.sql_engine.executor.engine
+    with engine.connect() as conn:
+        comp_rows = [
+            dict(r._mapping)
+            for r in conn.execute(
+                text(
+                    "SELECT stock_code, company_name, full_name, exchange, industry, headquarters "
+                    "FROM companies ORDER BY stock_code LIMIT 200"
+                )
+            )
+        ]
+        met_rows = [
+            dict(r._mapping)
+            for r in conn.execute(
+                text(
+                    "SELECT stock_code, company_name, fiscal_year, revenue_yi, revenue_yoy_pct, "
+                    "net_profit_yi, net_profit_yoy_pct, gross_margin_pct, roe_pct, rd_expense_yi, "
+                    "rd_ratio_pct, operating_cashflow_yi, debt_ratio_pct "
+                    "FROM financial_annual_metrics ORDER BY stock_code, fiscal_year LIMIT 1000"
+                )
+            )
+        ]
     return {
-        "companies": comp_res.rows,
-        "metrics": met_res.rows,
+        "companies": comp_rows,
+        "metrics": met_rows,
     }
 
 

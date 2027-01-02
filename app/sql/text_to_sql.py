@@ -13,21 +13,42 @@ from app.llm.client import LLMClient
 from app.schemas import SqlExecutionResult
 from app.sql.guardrail import FinancialSQLExecutor
 
-SCHEMA_PROMPT = """
+DEFAULT_COMPANIES: tuple[str, ...] = (
+    "贵州茅台",
+    "宁德时代",
+    "比亚迪",
+    "美的集团",
+    "科大讯飞",
+    "恒瑞医药",
+)
+DEFAULT_YEARS: tuple[int, ...] = (2022, 2023, 2024, 2025)
+
+
+def build_schema_prompt(
+    companies: list[str] | None = None,
+    years: list[int] | None = None,
+) -> str:
+    """Build dynamic Text-to-SQL schema prompt reflecting live covered companies & fiscal years."""
+    comp_list = companies or list(DEFAULT_COMPANIES)
+    yr_list = sorted(set(years)) if years else list(DEFAULT_YEARS)
+    yr_span = f"{yr_list[0]}-{yr_list[-1]}" if len(yr_list) >= 2 else str(yr_list[0])
+    yr_enum = ", ".join(str(y) for y in yr_list)
+    comp_enum = "、".join(comp_list)
+    return f"""
 数据库包含两张只读表（金额单位均为亿元，比率单位均为百分比 %）：
 
 1. companies (公司基本信息表)
    - stock_code VARCHAR(16) PRIMARY KEY  -- 股票代码，如 '600519'
-   - company_name VARCHAR(64)            -- 简称：贵州茅台、宁德时代、比亚迪、美的集团、科大讯飞、恒瑞医药
+   - company_name VARCHAR(64)            -- 已入库简称：{comp_enum}
    - full_name VARCHAR(128)              -- 全称
-   - exchange VARCHAR(16)                -- SSE / SZSE
+   - exchange VARCHAR(16)                -- SSE / SZSE / BSE
    - industry VARCHAR(64)                -- 所属行业
    - headquarters VARCHAR(64)            -- 总部所在地
 
-2. financial_annual_metrics (2022-2025 年度审计财务指标表)
+2. financial_annual_metrics ({yr_span} 年度审计财务指标表)
    - stock_code VARCHAR(16)
    - company_name VARCHAR(64)
-   - fiscal_year INT                     -- 2022, 2023, 2024, 2025
+   - fiscal_year INT                     -- 已入库财年：{yr_enum}
    - revenue_yi DECIMAL                  -- 营业总收入（亿元）
    - revenue_yoy_pct DECIMAL             -- 营业总收入同比增长率（%）
    - net_profit_yi DECIMAL               -- 归母净利润（亿元）
@@ -53,6 +74,9 @@ SCHEMA_PROMPT = """
 - 必须带 LIMIT（<=50），公司名使用精确匹配（company_name IN (...)）。
 """.strip()
 
+
+SCHEMA_PROMPT = build_schema_prompt()
+
 COMPANY_ALIASES: dict[str, str] = {
     "茅台": "贵州茅台",
     "贵州茅台": "贵州茅台",
@@ -76,7 +100,7 @@ COMPANY_ALIASES: dict[str, str] = {
 
 
 def register_dynamic_company(stock_code: str, company_name: str) -> None:
-    """Register a dynamically ingested A-share company for NL routing & memory."""
+    """Register a dynamically ingested A-share company for NL routing, BM25 tokenization & memory."""
     code = (stock_code or "").strip()
     name = (company_name or "").strip()
     if not code or not name:
@@ -90,6 +114,48 @@ def register_dynamic_company(stock_code: str, company_name: str) -> None:
             long_term_memory.KNOWN_COMPANIES.append(name)
     except Exception:
         pass
+    try:
+        import jieba
+
+        jieba.add_word(name)
+    except Exception:
+        pass
+
+
+def sync_registry_from_executor(
+    executor: FinancialSQLExecutor,
+) -> tuple[list[dict[str, str]], list[int]]:
+    """Query live covered companies and fiscal years from DB and sync dynamic aliases."""
+    companies: list[dict[str, str]] = []
+    years: list[int] = []
+    try:
+        comp_res = executor.execute_readonly(
+            "SELECT stock_code, company_name FROM companies ORDER BY stock_code LIMIT 50"
+        )
+        if comp_res.success and comp_res.rows:
+            for row in comp_res.rows:
+                code = str(row.get("stock_code") or "").strip()
+                name = str(row.get("company_name") or "").strip()
+                if code and name:
+                    companies.append({"stock_code": code, "company_name": name})
+                    register_dynamic_company(code, name)
+    except Exception:
+        pass
+
+    try:
+        yr_res = executor.execute_readonly(
+            "SELECT DISTINCT fiscal_year FROM financial_annual_metrics ORDER BY fiscal_year ASC LIMIT 50"
+        )
+        if yr_res.success and yr_res.rows:
+            years = sorted(
+                {int(row["fiscal_year"]) for row in yr_res.rows if row.get("fiscal_year") is not None}
+            )
+    except Exception:
+        pass
+
+    if not years:
+        years = list(DEFAULT_YEARS)
+    return companies, years
 
 METRIC_COLUMN_MAP: list[tuple[str, str, str]] = [
     (r"研发费用率|研发占比|研发强度", "rd_ratio_pct", "研发费用率(%)"),
@@ -150,17 +216,31 @@ def extract_companies(text: str) -> list[str]:
     return found
 
 
-def extract_years(text: str) -> list[int]:
-    years = [int(y) for y in re.findall(r"(202[2-5])", text)]
-    # Handle Chinese range expressions like "2022年到2025年", "2022 年至 2025 年", "2022-2025"
-    range_m = re.search(r"(202[2-5])\s*年?\s*[-~至到]\s*(202[2-5])", text)
+def extract_years(text: str, available_years: list[int] | None = None) -> list[int]:
+    avail = sorted(set(available_years)) if available_years else list(DEFAULT_YEARS)
+    years = [int(y) for y in re.findall(r"\b(20[1-3]\d)\b", text)]
+    if not years:
+        years = [int(y) for y in re.findall(r"(20[1-3]\d)(?=\s*年)", text)]
+    # Handle Chinese range expressions like "2022年到2027年", "2024 年至 2026 年", "2022-2025"
+    range_m = re.search(r"(20[1-3]\d)\s*年?\s*[-~至到]\s*(20[1-3]\d)", text)
     if range_m:
         y1, y2 = int(range_m.group(1)), int(range_m.group(2))
         years = list(range(min(y1, y2), max(y1, y2) + 1))
-    elif re.search(r"近四年|2022年以来|全部年份|历年", text):
-        years = [2022, 2023, 2024, 2025]
+    elif re.search(r"全部年份|历年", text):
+        years = list(avail)
+    elif re.search(r"近四年", text):
+        years = avail[-4:]
     elif re.search(r"近三年", text):
-        years = [2023, 2024, 2025]
+        years = avail[-3:]
+    elif re.search(r"近两年|近二年", text):
+        years = avail[-2:]
+    elif re.search(r"最新一年|最近一年", text):
+        years = [avail[-1]]
+    else:
+        since_m = re.search(r"(20[1-3]\d)\s*年以来", text)
+        if since_m:
+            start_y = int(since_m.group(1))
+            years = [y for y in avail if y >= start_y] or [start_y]
     dedup = sorted(set(years))
     return dedup
 
@@ -192,6 +272,15 @@ class TextToSQLEngine:
         self.executor = executor or FinancialSQLExecutor(self.settings)
         self.llm = llm_client or LLMClient(self.settings)
 
+    def get_covered_metadata(self) -> tuple[list[dict[str, str]], list[int]]:
+        """Return live (companies, sorted_years) synced from DB."""
+        return sync_registry_from_executor(self.executor)
+
+    def get_schema_prompt(self) -> str:
+        companies, years = self.get_covered_metadata()
+        names = [c["company_name"] for c in companies] if companies else list(DEFAULT_COMPANIES)
+        return build_schema_prompt(companies=names, years=years)
+
     def compile_deterministic_sql(
         self,
         question: str,
@@ -199,8 +288,10 @@ class TextToSQLEngine:
         years: list[int] | None = None,
     ) -> str:
         """Structured semantic SQL compiler for offline / fallback mode (still verified by AST guardrail)."""
+        _, avail_years = self.get_covered_metadata()
+        latest_year = avail_years[-1] if avail_years else DEFAULT_YEARS[-1]
         comps = companies if companies is not None else extract_companies(question)
-        yrs = years if years is not None else extract_years(question)
+        yrs = years if years is not None else extract_years(question, available_years=avail_years)
         metric_cols = extract_metric_columns(question)
 
         if not metric_cols:
@@ -231,8 +322,8 @@ class TextToSQLEngine:
             else:
                 where_parts.append(f"f.fiscal_year IN ({', '.join(str(y) for y in yrs)})")
         elif is_ranking and not is_avg and not is_sum and not comps:
-            # Default cross-company ranking to latest audited fiscal year 2025 unless range requested
-            where_parts.append("f.fiscal_year = 2025")
+            # Default cross-company ranking to latest audited fiscal year in DB unless range requested
+            where_parts.append(f"f.fiscal_year = {latest_year}")
 
         where_clause = f"WHERE {' AND '.join(where_parts)}" if where_parts else ""
         join_clause = "JOIN companies c ON f.stock_code = c.stock_code" if need_industry else ""
@@ -307,11 +398,12 @@ class TextToSQLEngine:
         attempts: list[dict[str, Any]] = []
         max_attempts = self.settings.max_sql_retries + 1
 
+        schema_prompt = self.get_schema_prompt()
         if initial_sql_override is not None:
             sql = initial_sql_override
         elif self.llm.is_live:
             messages = [
-                {"role": "system", "content": SCHEMA_PROMPT},
+                {"role": "system", "content": schema_prompt},
                 {"role": "user", "content": f"请为以下A股财务问题生成只读 SQL：\n{question}"},
             ]
             res = self.llm.chat(messages, temperature=0.0, max_tokens=400)
@@ -345,7 +437,7 @@ class TextToSQLEngine:
             if attempt < max_attempts:
                 if self.llm.is_live:
                     repair_messages = [
-                        {"role": "system", "content": SCHEMA_PROMPT},
+                        {"role": "system", "content": schema_prompt},
                         {
                             "role": "user",
                             "content": (

@@ -1,11 +1,13 @@
 ---
 name: finsight-a-share-research
-description: Query real 2022-2025 A-share audited financials and official CNINFO annual reports with page citations via FinSight-Agent MCP Server.
+description: Query real A-share audited financials (pre-loaded 2022-2025 plus any dynamically ingested companies/years) and official CNINFO annual reports with page citations via FinSight-Agent MCP Server.
 ---
 
 # FinSight-Agent Skill (OpenClaw / MCP Compatible)
 
-Use this skill whenever the user asks about A-share financial statements, multi-company metric comparisons, dividend proposals, top-10 shareholders, or annual report business disclosures for:
+Use this skill whenever the user asks about A-share financial statements, multi-company metric comparisons, dividend proposals, top-10 shareholders, or annual report business disclosures.
+
+Pre-loaded benchmark companies (extensible at runtime with any A-share ticker and fiscal year via `POST /api/companies/ingest`):
 - 贵州茅台 (`600519`)
 - 宁德时代 (`300750`)
 - 比亚迪 (`002594`)

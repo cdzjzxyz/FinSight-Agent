@@ -4,7 +4,7 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>FinSight · A股财报智能投研终端</title>
-<link rel="stylesheet" href="/static/app.css?v=9" />
+<link rel="stylesheet" href="/static/app.css?v=10" />
 </head>
 <body>
 <div class="app-shell">
@@ -121,11 +121,6 @@
         <div class="search-dropdown" id="stockSearchDrop"></div>
       </div>
       <div class="topbar-controls">
-        <div class="mode-segment" role="group" aria-label="检索编排模式">
-          <button class="seg-btn active" data-mode="dual_engine" onclick="setMode('dual_engine')">双引擎</button>
-          <button class="seg-btn" data-mode="hybrid_rag" onclick="setMode('hybrid_rag')">混合 RAG</button>
-          <button class="seg-btn" data-mode="pure_vector" onclick="setMode('pure_vector')">纯向量</button>
-        </div>
         <button class="ghost-btn" onclick="openInspectorDrawer('trace')" title="打开执行轨迹、溯源与 SQL 抽屉">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
           <span>透视</span>
@@ -737,6 +732,6 @@
 </div>
 
 <script src="/static/vendor/echarts.min.js"></script>
-<script src="/static/app.js?v=9"></script>
+<script src="/static/app.js?v=10"></script>
 </body>
 </html>

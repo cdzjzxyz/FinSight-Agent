@@ -430,4 +430,68 @@ def test_ingest_manager_uses_settings_database_url_and_live_market_dual_track(tm
     assert classify_announcement("2025年业绩预告") == "业绩预告"
     assert classify_announcement("中国平安H股公告") == "H股/海外"
 
+    # Regression: covered company (美的集团 000333) + live market hint must upgrade to triple-engine hybrid_research
+    # even if a live LLM planner mistakenly classifies intent="live_market"
+    from app.schemas import ResearchPlan
+
+    class MisroutingLLM:
+        is_live = True
+
+        def chat_structured(self, messages, schema, max_retries=1):
+            return (
+                ResearchPlan(
+                    intent="live_market",
+                    companies=["美的集团"],
+                    need_sql=False,
+                    need_rag=False,
+                    need_live=True,
+                ),
+                10,
+                5,
+            )
+
+        def chat(self, messages, temperature=0.1, max_tokens=1000):
+            from types import SimpleNamespace
+
+            return SimpleNamespace(text="综合结论", prompt_tokens=10, completion_tokens=10)
+
+    class MockMideaMarket(LiveAShareMarketClient):
+        def resolve_stocks_in_query(self, query, exclude_names=None, allow_network=True):
+            return []
+
+        def get_snapshot(self, stock_code, company_name=None, *, include_financials=True, ttl_seconds=300):
+            return {
+                "stock_code": stock_code,
+                "company_name": "美的集团",
+                "exchange": "SZSE",
+                "quote": {"price": 94.12, "change_pct": -1.14, "pe_ttm": 14.84, "pb": 3.41, "total_mkt_cap_yi": 7042.17},
+                "financials": [],
+                "analytics": {},
+                "announcements": [
+                    {"publish_date": "2026-12-31", "title": "关于回购公司股份进展情况的公告", "pdf_url": "https://static.cninfo.com.cn/a.pdf"},
+                    {"publish_date": "2026-12-31", "title": "2026年第一次临时股东大会决议公告", "pdf_url": "https://static.cninfo.com.cn/b.pdf"},
+                ],
+                "fetched_at": "2026-12-31 16:14:15",
+            }
+
+    class EmptyStubRetriever:
+        def ensure_ready(self):
+            return None
+
+        def retrieve_hybrid_rerank(self, query, top_k=5, companies=None, years=None):
+            return []
+
+    orch_triple = FinSightAgentOrchestrator(
+        settings=settings,
+        retriever=EmptyStubRetriever(),  # type: ignore[arg-type]
+        market_client=MockMideaMarket(settings),
+    )
+    orch_triple.llm = MisroutingLLM()  # type: ignore[assignment]
+    r_triple = orch_triple.run(ChatRequest(query="分析 000333 美的集团 最新实时行情、估值与近四年营收利润", use_cache=False))
+    assert r_triple.intent == "hybrid_research"
+    assert r_triple.sql_result is not None and r_triple.sql_result.success and r_triple.sql_result.row_count > 0
+    assert any(c.source_type == "live_market" for c in r_triple.citations)
+    ann_labels = [c.label for c in r_triple.citations if "巨潮公告" in c.label]
+    assert len(ann_labels) == 2 and ann_labels[0] != ann_labels[1]
+
 

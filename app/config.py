@@ -19,8 +19,9 @@ class Settings(BaseSettings):
     llm_api_key: str = ""
     llm_base_url: str = "https://api.deepseek.com"
     llm_model: str = "deepseek-chat"
-    llm_timeout_seconds: int = 45
+    llm_timeout_seconds: int = 90
     llm_temperature: float = 0.1
+    llm_max_tokens: int = 2800
 
     # Optional external embedding / rerank API
     embedding_api_key: str = ""

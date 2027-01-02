@@ -232,7 +232,21 @@ async def chat_stream(req: ChatRequest) -> StreamingResponse:
             await worker
 
         if stream_error:
-            raise stream_error[0]
+            yield _sse_event("error", {"message": f"研究链路执行异常：{stream_error[0]}"})
+            yield _sse_event(
+                "done",
+                {
+                    "intent": "error",
+                    "cache_hit": False,
+                    "llm_mode": "live_llm" if orch.llm.is_live else "grounded_local",
+                    "steps_used": 0,
+                    "ttft_ms": 0.0,
+                    "total_latency_ms": 0.0,
+                    "total_prompt_tokens": 0,
+                    "total_completion_tokens": 0,
+                    "recalled_memories": [],
+                },
+            )
 
     return StreamingResponse(
         event_generator(),

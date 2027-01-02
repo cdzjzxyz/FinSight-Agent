@@ -999,7 +999,7 @@ class FinSightAgentOrchestrator:
             messages = self._build_synthesis_messages(req.query, sql_res, rag_hits, memories)
             syn_detail = "live_llm_streamed"
             try:
-                for delta in self.llm.stream_chat(messages, temperature=0.1, max_tokens=1600):
+                for delta in self.llm.stream_chat(messages, temperature=0.1, max_tokens=self.settings.llm_max_tokens):
                     if not delta:
                         continue
                     if first_token_ms is None:

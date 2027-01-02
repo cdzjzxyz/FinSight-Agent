@@ -45,7 +45,7 @@ class LLMClient:
         self,
         messages: list[dict[str, str]],
         temperature: float | None = None,
-        max_tokens: int = 1600,
+        max_tokens: int | None = None,
     ) -> LLMCallResult:
         if not self._client:
             raise RuntimeError("LLM_API_KEY is not configured; live LLM call unavailable.")
@@ -53,7 +53,7 @@ class LLMClient:
             model=self.settings.llm_model,
             messages=messages,  # type: ignore[arg-type]
             temperature=self.settings.llm_temperature if temperature is None else temperature,
-            max_tokens=max_tokens,
+            max_tokens=self.settings.llm_max_tokens if max_tokens is None else max_tokens,
         )
         content = resp.choices[0].message.content or ""
         usage = resp.usage
@@ -69,7 +69,7 @@ class LLMClient:
         self,
         messages: list[dict[str, str]],
         temperature: float | None = None,
-        max_tokens: int = 1800,
+        max_tokens: int | None = None,
     ) -> Generator[str, None, None]:
         if not self._client:
             raise RuntimeError("LLM_API_KEY is not configured; live LLM stream unavailable.")
@@ -77,7 +77,7 @@ class LLMClient:
             model=self.settings.llm_model,
             messages=messages,  # type: ignore[arg-type]
             temperature=self.settings.llm_temperature if temperature is None else temperature,
-            max_tokens=max_tokens,
+            max_tokens=self.settings.llm_max_tokens if max_tokens is None else max_tokens,
             stream=True,
         )
         for chunk in stream:

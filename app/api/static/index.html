@@ -4,7 +4,7 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>FinSight · A股财报智能投研终端</title>
-<link rel="stylesheet" href="/static/app.css" />
+<link rel="stylesheet" href="/static/app.css?v=2" />
 </head>
 <body>
 <div class="app-shell">
@@ -195,8 +195,8 @@
             <div class="panel">
               <div class="panel-head">
                 <div>
-                  <div class="panel-title">2022–2025 核心财务指标趋势</div>
-                  <div class="panel-desc">AkShare 审计年度报表数据</div>
+                  <div class="panel-title" id="trendPanelTitle">核心财务指标趋势</div>
+                  <div class="panel-desc">AkShare 审计年度报表数据（支持新财年动态扩展）</div>
                 </div>
                 <select id="trendMetricSel" class="select-dark" onchange="renderAnalyticsCharts()">
                   <option value="revenue_yi">营业总收入 (亿元)</option>
@@ -241,12 +241,12 @@
           <div class="panel">
             <div class="panel-head">
               <div>
-                <div class="panel-title">2022–2025 审计财务总表</div>
+                <div class="panel-title" id="finTablePanelTitle">审计财务总表</div>
                 <div class="panel-desc">点击任意列头排序，支持一键导出 CSV</div>
               </div>
               <div style="display:flex;gap:8px;align-items:center;">
                 <select id="tblCompFilter" class="select-dark" onchange="renderFinancialTable()">
-                  <option value="">全部 6 家公司</option>
+                  <option value="">全部公司</option>
                 </select>
                 <button class="ghost-btn" style="height:32px;" onclick="exportFinancialCsv()">导出 CSV</button>
               </div>
@@ -505,6 +505,6 @@ ORDER BY net_profit_yi DESC</textarea>
   </div>
 </div>
 
-<script src="/static/app.js"></script>
+<script src="/static/app.js?v=2"></script>
 </body>
 </html>

@@ -197,6 +197,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
   width: 100%;
   padding: 7px 10px;
   border-radius: 7px;
@@ -207,10 +208,25 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   cursor: pointer;
   transition: background 0.15s, color 0.15s;
 }
-.rail-action-left { display: inline-flex; align-items: center; gap: 8px; }
-.rail-action svg { width: 14px; height: 14px; opacity: 0.7; }
+.rail-action-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.rail-action svg { width: 14px; height: 14px; opacity: 0.7; flex-shrink: 0; }
 .rail-action:hover { background: var(--bg-surface); color: var(--text-primary); }
-.rail-tag { font-family: var(--font-mono); font-size: 11px; color: var(--text-muted); }
+.rail-tag {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-muted);
+  max-width: 92px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: right;
+}
 
 .status-popover-wrap { position: relative; }
 .status-trigger {
@@ -234,11 +250,11 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   left: 0;
   right: 0;
   bottom: calc(100% + 8px);
-  background: var(--bg-elevated);
-  border: 1px solid var(--border-default);
+  background: #141418;
+  border: 1px solid var(--border-strong);
   border-radius: 10px;
   padding: 11px 12px;
-  box-shadow: var(--inner-sheen), 0 12px 32px rgba(0, 0, 0, 0.65);
+  box-shadow: var(--inner-sheen), 0 14px 36px rgba(0, 0, 0, 0.78);
   display: none;
   flex-direction: column;
   gap: 7px;
@@ -673,19 +689,70 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 
 /* Editorial Markdown Prose (Direct on Obsidian Canvas) */
 .prose {
+  min-width: 0;
   color: var(--text-prose);
   font-size: 14.5px;
   line-height: 1.78;
 }
-.prose h3 {
-  font-size: 14.5px;
+.prose h1,
+.prose h2,
+.prose h3,
+.prose h4 {
   font-weight: 600;
   color: var(--text-primary);
-  margin: 20px 0 8px;
+  line-height: 1.4;
   letter-spacing: -0.01em;
 }
-.prose h3:first-child { margin-top: 2px; }
+.prose h1 { font-size: 18px; margin: 22px 0 10px; }
+.prose h2 { font-size: 16px; margin: 22px 0 9px; padding-bottom: 5px; border-bottom: 1px solid var(--border-subtle); }
+.prose h3 { font-size: 14.5px; margin: 18px 0 8px; }
+.prose h4 { font-size: 13.5px; margin: 14px 0 6px; color: var(--text-secondary); }
+.prose > :first-child { margin-top: 2px; }
 .prose p { margin: 8px 0; }
+.prose ul,
+.prose ol {
+  margin: 6px 0 12px;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.prose li { line-height: 1.72; }
+.prose hr.md-hr {
+  border: none;
+  border-top: 1px solid var(--border-subtle);
+  margin: 16px 0;
+}
+.prose .md-code-block {
+  margin: 10px 0 14px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  background: var(--bg-surface);
+  overflow: hidden;
+}
+.prose .md-code-lang {
+  padding: 4px 10px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-muted);
+  background: var(--bg-elevated);
+  border-bottom: 1px solid var(--border-subtle);
+}
+.prose .md-code-block pre {
+  margin: 0;
+  padding: 11px 13px;
+  overflow-x: auto;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--text-primary);
+}
+.prose .md-code-block pre code {
+  background: transparent;
+  border: none;
+  padding: 0;
+}
+.cite-keep { white-space: nowrap; }
 .prose strong { color: var(--text-primary); font-weight: 600; }
 .prose code {
   font-family: var(--font-mono);
@@ -1124,12 +1191,12 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   .mobile-only { display: inline-flex; }
   .desktop-only { display: none !important; }
   .topbar { padding: 0 10px; gap: 6px; }
-  .breadcrumb { overflow: hidden; }
-  .breadcrumb strong { font-size: 13px; overflow: hidden; text-overflow: ellipsis; }
+  .breadcrumb { flex: 1; min-width: 0; overflow: hidden; }
+  .breadcrumb strong { font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .breadcrumb span.sep, .breadcrumb span.root { display: none; }
   .topbar-controls { gap: 4px; flex-shrink: 0; }
-  .seg-btn { padding: 4px 6px; font-size: 10.5px; }
-  .ghost-btn { padding: 0 7px; }
+  .seg-btn { padding: 4px 5px; font-size: 10px; }
+  .ghost-btn { height: 28px; padding: 0 6px; }
   .ghost-btn span { display: none; }
   .thread-scroll { padding: 18px 14px 116px; }
   .hero-stage { margin-top: 3vh; }

@@ -499,8 +499,8 @@ def start_eval_run(body: EvalRunRequest) -> dict[str, Any]:
                 j["report"] = report if is_smoke else None
                 final_acc = report["summary"][-1]["overall_accuracy_pct"] if report.get("summary") else 0
                 j["message"] = (
-                    f"{'快速冒烟 (10题)' if is_smoke else '全量回归 (60题)'} 完成 · 终轮准确率 {final_acc}%"
-                    + ("（冒烟结果仅临时展示，未覆盖 60 题基线）" if is_smoke else "")
+                    f"{'快速抽测 (10题)' if is_smoke else '全量回归 (60题)'} 完成 · 终轮准确率 {final_acc}%"
+                    + ("（抽测结果仅临时展示，未覆盖 60 题基线）" if is_smoke else "")
                 )
         except Exception as exc:
             with _EVAL_LOCK:

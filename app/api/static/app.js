@@ -24,6 +24,15 @@ const COMP_COLORS = {
   "恒瑞医药": "#22d3ee",
 };
 
+const FALLBACK_COLORS = ["#f472b6", "#a3e635", "#fb923c", "#818cf8", "#2dd4bf", "#e879f9"];
+
+function getCompanyColor(name, idx = 0) {
+  if (COMP_COLORS[name]) return COMP_COLORS[name];
+  let hash = idx;
+  for (const ch of String(name || "")) hash = (hash * 31 + ch.charCodeAt(0)) % FALLBACK_COLORS.length;
+  return FALLBACK_COLORS[Math.abs(hash) % FALLBACK_COLORS.length];
+}
+
 const VIEW_TITLES = {
   research: "智能投研",
   analytics: "数据看板",
@@ -112,7 +121,7 @@ async function submitCompanyIngest() {
     const res = await fetch("/api/companies/ingest", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ stock_code: code, years: [2024, 2025] }),
+      body: JSON.stringify({ stock_code: code }),
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.detail || "提交失败");
@@ -130,6 +139,8 @@ async function submitCompanyIngest() {
         state.metrics = [];
         state.pdfs = [];
         if (typeof loadHealth === "function") loadHealth();
+        if (document.getElementById("view-analytics").classList.contains("active")) loadAnalyticsData();
+        if (document.getElementById("view-pdflab").classList.contains("active")) loadPdfList();
       } else if (job.status === "failed") {
         clearInterval(_ingestPollTimer);
         btn.disabled = false;
@@ -178,7 +189,10 @@ async function loadHealth() {
     const r = await fetch("/api/health");
     const d = await r.json();
     const isLive = d.llm_mode === "live_llm";
-    document.getElementById("llmModeTag").textContent = isLive ? d.llm_model : "Local";
+    const modelTagEl = document.getElementById("llmModeTag");
+    const shortModel = isLive ? String(d.llm_model || "").split("/").pop() : "Local";
+    modelTagEl.textContent = shortModel || "Live";
+    modelTagEl.title = isLive ? d.llm_model : "本地证据引擎";
     document.getElementById("sysStatusText").textContent = "服务在线";
     document.getElementById("spDb").textContent = `${d.database_dialect} (${d.financial_rows} 条)`;
     document.getElementById("spRag").textContent = `${d.rag_chunks_v2} 块`;
@@ -265,45 +279,95 @@ function escHtml(s) {
   return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
 
-function inlineFormat(s) {
-  let out = escHtml(s)
-    .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
-    .replace(/`([^`]+)`/g, "<code>$1</code>")
-    .replace(/\*([^*]+)\*/g, "<em>$1</em>");
+function cleanExcerptPreview(raw) {
+  let s = String(raw || "").replace(/^【[^】]+】\s*/, "");
+  // Convert raw Markdown pipe tables in inspector preview into clean readable separators
+  s = s.replace(/^\s*\|?[\s:|-]+\|?\s*$/gm, "");
+  s = s.replace(/\|/g, " · ").replace(/(?:\s*·\s*){2,}/g, " · ").replace(/\s+/g, " ").trim();
+  return s.slice(0, 160) + (s.length > 160 ? "…" : "");
+}
 
+function inlineFormat(s) {
+  const codeTokens = [];
+  let out = escHtml(s).replace(/`([^`\n]+)`/g, (_, code) => {
+    const idx = codeTokens.length;
+    codeTokens.push(`<code>${code}</code>`);
+    return `\u0000CODE${idx}\u0000`;
+  });
+
+  out = out
+    .replace(/\*\*([^*\n]+?)\*\*/g, "<strong>$1</strong>")
+    .replace(/__([^_\n]+?)__/g, "<strong>$1</strong>")
+    .replace(/~~([^~\n]+?)~~/g, "<del>$1</del>")
+    .replace(/(^|[^*])\*([^*\n]+?)\*(?!\*)/g, "$1<em>$2</em>");
+
+  // Keep citation chip attached to any immediate trailing Chinese/ASCII punctuation to prevent orphan punctuation lines
   out = out.replace(
-    /\[([^\[\]\s]+)\s+(202\d)年报\s+P(\d+)\]/g,
-    (_, comp, yr, pg) =>
-      `<button type="button" class="inline-cite" onclick="openPdfDrawer('${comp}', ${yr}, ${pg})" title="点击核验原版 PDF 第${pg}页">${SVG.doc}<span>${comp} ${yr}年报 P${pg}</span></button>`
+    /\[([^\[\]\s]+)\s+(\d{4})年报\s+P(\d+)\]([。，；：！？、.,;:]?)/g,
+    (_, comp, yr, pg, punct) =>
+      `<span class="cite-keep"><button type="button" class="inline-cite" onclick="openPdfDrawer('${comp}', ${yr}, ${pg})" title="点击核验原版 PDF 第${pg}页">${SVG.doc}<span>${comp} ${yr}年报 P${pg}</span></button>${punct || ""}</span>`
   );
   out = out.replace(
-    /\[财务数据库:([^\]]+)\]/g,
-    (_, tbl) => `<span class="inline-cite db">${SVG.db}<span>${tbl.trim()}</span></span>`
+    /\[财务数据库:([^\]]+)\]([。，；：！？、.,;:]?)/g,
+    (_, tbl, punct) =>
+      `<span class="cite-keep"><span class="inline-cite db">${SVG.db}<span>${tbl.trim()}</span></span>${punct || ""}</span>`
   );
-  return out;
+
+  return out.replace(/\u0000CODE(\d+)\u0000/g, (_, i) => codeTokens[Number(i)] || "");
+}
+
+function _splitTableRow(line) {
+  return line.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map(c => c.trim());
+}
+
+function _isTableSep(line) {
+  const t = line.trim();
+  if (!t.includes("|")) return false;
+  const cells = _splitTableRow(t);
+  return cells.length > 0 && cells.every(c => /^:?-{3,}:?$/.test(c));
 }
 
 function renderMarkdown(md) {
-  const lines = String(md || "").replace(/\r/g, "").split("\n");
+  const lines = String(md || "").replace(/\r\n/g, "\n").replace(/\r/g, "\n").split("\n");
   let html = "";
   let i = 0;
+
   while (i < lines.length) {
     const line = lines[i].trim();
     if (!line) { i++; continue; }
 
-    if (line.startsWith("|") && line.endsWith("|") && i + 1 < lines.length && /^\|[\s|:-]+\|$/.test(lines[i + 1].trim())) {
-      const headers = line.slice(1, -1).split("|").map(c => c.trim());
+    // 1. Fenced code block (handles unclosed block while streaming)
+    const fence = line.match(/^```([\w-]*)$/);
+    if (fence) {
+      const lang = escHtml(fence[1] || "");
+      const codeLines = [];
+      i++;
+      while (i < lines.length && !lines[i].trim().startsWith("```")) {
+        codeLines.push(lines[i]);
+        i++;
+      }
+      if (i < lines.length && lines[i].trim().startsWith("```")) i++;
+      const badge = lang ? `<div class="md-code-lang">${lang}</div>` : "";
+      html += `<div class="md-code-block">${badge}<pre><code>${escHtml(codeLines.join("\n"))}</code></pre></div>`;
+      continue;
+    }
+
+    // 2. GFM Pipe Table
+    if (line.includes("|") && i + 1 < lines.length && _isTableSep(lines[i + 1])) {
+      const headers = _splitTableRow(line);
       i += 2;
       let rowsHtml = "";
-      while (i < lines.length && lines[i].trim().startsWith("|") && lines[i].trim().endsWith("|")) {
-        const cols = lines[i].trim().slice(1, -1).split("|").map(c => c.trim());
-        rowsHtml += "<tr>" + cols.map((c, idx) => {
-          const h = headers[idx] || "";
-          const isNumericCol = idx >= 2 && /^-?[\d.,]+%?$/.test(c);
+      while (i < lines.length) {
+        const rl = lines[i].trim();
+        if (!rl || !rl.includes("|") || /^#{1,4}\s+/.test(rl) || /^```/.test(rl)) break;
+        const cols = _splitTableRow(rl);
+        rowsHtml += "<tr>" + headers.map((h, idx) => {
+          const c = cols[idx] ?? "";
+          const isNumericCol = idx >= 1 && /^-?[\d.,]+[%x倍]?$/.test(c.replace(/\*\*/g, "").trim());
           const classes = [];
           if (isNumericCol) classes.push("num-col");
           if (h.includes("同比")) {
-            const num = parseFloat(c);
+            const num = parseFloat(c.replace(/\*\*/g, ""));
             if (!isNaN(num)) classes.push(num > 0 ? "val-up" : (num < 0 ? "val-down" : ""));
           }
           return `<td class="${classes.join(" ")}">${inlineFormat(c)}</td>`;
@@ -311,21 +375,63 @@ function renderMarkdown(md) {
         i++;
       }
       const thHtml = headers.map((h, idx) => {
-        const numTh = idx >= 2 && (h.includes("亿") || h.includes("%") || h.includes("财年") || h.includes("元") || h.includes("净现比"));
+        const numTh = idx >= 1 && (h.includes("亿") || h.includes("%") || h.includes("财年") || h.includes("元") || h.includes("净现比") || /^20\d{2}/.test(h));
         return `<th class="${numTh ? "num-col" : ""}">${inlineFormat(h)}</th>`;
       }).join("");
       html += `<div class="table-wrap"><table><thead><tr>${thHtml}</tr></thead><tbody>${rowsHtml}</tbody></table></div>`;
       continue;
     }
 
-    if (line.startsWith("### ")) {
-      html += `<h3>${inlineFormat(line.slice(4))}</h3>`;
-      i++; continue;
+    // 3. Headings (# .. ####)
+    const hMatch = line.match(/^(#{1,4})\s+(.+)$/);
+    if (hMatch) {
+      const lvl = hMatch[1].length;
+      html += `<h${lvl}>${inlineFormat(hMatch[2])}</h${lvl}>`;
+      i++;
+      continue;
     }
+
+    // 4. Horizontal rule
+    if (/^([-*_])\1{2,}$/.test(line)) {
+      html += `<hr class="md-hr"/>`;
+      i++;
+      continue;
+    }
+
+    // 5. Blockquote
     if (line.startsWith("> ")) {
-      html += `<blockquote>${inlineFormat(line.slice(2))}</blockquote>`;
-      i++; continue;
+      const qLines = [];
+      while (i < lines.length && lines[i].trim().startsWith("> ")) {
+        qLines.push(lines[i].trim().slice(2));
+        i++;
+      }
+      html += `<blockquote>${qLines.map(inlineFormat).join("<br/>")}</blockquote>`;
+      continue;
     }
+
+    // 6. Unordered list (- / * / •)
+    if (/^[-*+•]\s+/.test(line)) {
+      const items = [];
+      while (i < lines.length && /^[-*+•]\s+/.test(lines[i].trim())) {
+        items.push(`<li>${inlineFormat(lines[i].trim().replace(/^[-*+•]\s+/, ""))}</li>`);
+        i++;
+      }
+      html += `<ul>${items.join("")}</ul>`;
+      continue;
+    }
+
+    // 7. Ordered list (1. / 2.)
+    if (/^\d+[.)]\s+/.test(line)) {
+      const items = [];
+      while (i < lines.length && /^\d+[.)]\s+/.test(lines[i].trim())) {
+        items.push(`<li>${inlineFormat(lines[i].trim().replace(/^\d+[.)]\s+/, ""))}</li>`);
+        i++;
+      }
+      html += `<ol>${items.join("")}</ol>`;
+      continue;
+    }
+
+    // 8. Paragraph
     html += `<p>${inlineFormat(line)}</p>`;
     i++;
   }
@@ -425,6 +531,10 @@ async function sendQuery() {
       }),
     });
 
+    if (!resp.ok || !resp.body) {
+      throw new Error(`HTTP ${resp.status}`);
+    }
+
     const reader = resp.body.getReader();
     const decoder = new TextDecoder("utf-8");
     let buffer = "";
@@ -437,7 +547,7 @@ async function sendQuery() {
       const { value, done } = await reader.read();
       if (done) break;
       buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split("\n");
+      const lines = buffer.split(/\r?\n/);
       buffer = lines.pop() || "";
 
       for (const line of lines) {
@@ -487,9 +597,12 @@ async function sendQuery() {
                     <span style="color:var(--text-primary);font-weight:500;">${escHtml(c.label)}</span>
                     <span>${isPdf ? "查看原页 →" : "财务库"}</span>
                   </div>
-                  <div style="font-size:12px;color:var(--text-secondary);line-height:1.55;">${escHtml((c.excerpt || "").slice(0, 150))}</div>
+                  <div style="font-size:12px;color:var(--text-secondary);line-height:1.55;">${escHtml(cleanExcerptPreview(c.excerpt))}</div>
                 </div>`;
             }).join("");
+          } else if (curEvent === "error") {
+            statusDot.classList.add("guard");
+            prose.innerHTML = `<p style="color:var(--semantic-down)">${escHtml(payload.message || "流式生成异常")}</p>`;
           } else if (curEvent === "token") {
             answerText += payload.delta;
             prose.innerHTML = renderMarkdown(answerText);
@@ -606,8 +719,22 @@ async function loadAnalyticsData() {
   state.metrics = d.metrics || [];
 
   const sel = document.getElementById("tblCompFilter");
-  sel.innerHTML = `<option value="">全部 6 家公司</option>` +
+  sel.innerHTML = `<option value="">全部 ${state.companies.length} 家公司</option>` +
     state.companies.map(c => `<option value="${c.company_name}">${c.company_name} (${c.stock_code})</option>`).join("");
+
+  const yearsDesc = [...new Set(state.metrics.map(m => Number(m.fiscal_year)).filter(Boolean))].sort((a, b) => b - a);
+  if (yearsDesc.length) {
+    const barYrSel = document.getElementById("barYearSel");
+    const prevYr = Number(barYrSel.value);
+    barYrSel.innerHTML = yearsDesc.map(y => `<option value="${y}">${y}</option>`).join("");
+    barYrSel.value = yearsDesc.includes(prevYr) ? String(prevYr) : String(yearsDesc[0]);
+    const minYr = yearsDesc[yearsDesc.length - 1];
+    const maxYr = yearsDesc[0];
+    const trendTitle = document.getElementById("trendPanelTitle");
+    const tableTitle = document.getElementById("finTablePanelTitle");
+    if (trendTitle) trendTitle.textContent = `${minYr}–${maxYr} 核心财务指标趋势`;
+    if (tableTitle) tableTitle.textContent = `${minYr}–${maxYr} 审计财务总表`;
+  }
 
   renderAnalyticsKpis();
   renderAnalyticsCharts();
@@ -615,43 +742,47 @@ async function loadAnalyticsData() {
 }
 
 function renderAnalyticsKpis() {
-  const m25 = state.metrics.filter(m => m.fiscal_year === 2025);
-  if (!m25.length) return;
-  const topRev = [...m25].sort((a, b) => (b.revenue_yi || 0) - (a.revenue_yi || 0))[0];
-  const topNp = [...m25].sort((a, b) => (b.net_profit_yi || 0) - (a.net_profit_yi || 0))[0];
-  const topRd = [...m25].sort((a, b) => (b.rd_ratio_pct || 0) - (a.rd_ratio_pct || 0))[0];
-  const topOcf = [...m25].sort((a, b) => (b.operating_cashflow_yi || 0) - (a.operating_cashflow_yi || 0))[0];
+  const allYears = state.metrics.map(m => Number(m.fiscal_year || 0)).filter(Boolean);
+  if (!allYears.length) return;
+  const latestYear = Math.max(...allYears);
+  const mLatest = state.metrics.filter(m => Number(m.fiscal_year) === latestYear);
+  if (!mLatest.length) return;
+  const topRev = [...mLatest].sort((a, b) => (b.revenue_yi || 0) - (a.revenue_yi || 0))[0];
+  const topNp = [...mLatest].sort((a, b) => (b.net_profit_yi || 0) - (a.net_profit_yi || 0))[0];
+  const topRd = [...mLatest].sort((a, b) => (b.rd_ratio_pct || 0) - (a.rd_ratio_pct || 0))[0];
+  const topOcf = [...mLatest].sort((a, b) => (b.operating_cashflow_yi || 0) - (a.operating_cashflow_yi || 0))[0];
 
   document.getElementById("analyticsKpis").innerHTML = `
     <div class="kpi-tile">
-      <div class="kpi-label">2025 营收榜首</div>
+      <div class="kpi-label">${latestYear} 营收榜首</div>
       <div class="kpi-num tabular">${topRev.revenue_yi} 亿</div>
-      <div class="kpi-foot">${topRev.company_name} · <span class="val-up">+${topRev.revenue_yoy_pct}%</span></div>
+      <div class="kpi-foot">${topRev.company_name} · <span class="val-up">${topRev.revenue_yoy_pct >= 0 ? "+" : ""}${topRev.revenue_yoy_pct}%</span></div>
     </div>
     <div class="kpi-tile">
-      <div class="kpi-label">2025 归母净利榜首</div>
+      <div class="kpi-label">${latestYear} 归母净利榜首</div>
       <div class="kpi-num tabular">${topNp.net_profit_yi} 亿</div>
       <div class="kpi-foot">${topNp.company_name} · 毛利率 ${topNp.gross_margin_pct}%</div>
     </div>
     <div class="kpi-tile">
-      <div class="kpi-label">2025 研发强度榜首</div>
+      <div class="kpi-label">${latestYear} 研发强度榜首</div>
       <div class="kpi-num tabular">${topRd.rd_ratio_pct}%</div>
       <div class="kpi-foot">${topRd.company_name} · 研发 ${topRd.rd_expense_yi} 亿</div>
     </div>
     <div class="kpi-tile">
-      <div class="kpi-label">2025 经营现金流榜首</div>
+      <div class="kpi-label">${latestYear} 经营现金流榜首</div>
       <div class="kpi-num tabular">${topOcf.operating_cashflow_yi} 亿</div>
-      <div class="kpi-foot">${topOcf.company_name} · 净现比 ${(topOcf.operating_cashflow_yi / topOcf.net_profit_yi).toFixed(2)}x</div>
+      <div class="kpi-foot">${topOcf.company_name} · 净现比 ${(topOcf.net_profit_yi ? (topOcf.operating_cashflow_yi / topOcf.net_profit_yi).toFixed(2) : "—")}x</div>
     </div>`;
 }
 
 function renderAnalyticsCharts() {
   const metricKey = document.getElementById("trendMetricSel").value;
-  const years = [2022, 2023, 2024, 2025];
+  const years = [...new Set(state.metrics.map(m => Number(m.fiscal_year)).filter(Boolean))].sort((a, b) => a - b);
+  if (!years.length) return;
   const comps = state.companies.map(c => c.company_name);
 
-  document.getElementById("trendLegend").innerHTML = comps.map(name =>
-    `<span class="legend-item"><span class="legend-dot" style="background:${COMP_COLORS[name]}"></span>${name}</span>`
+  document.getElementById("trendLegend").innerHTML = comps.map((name, idx) =>
+    `<span class="legend-item"><span class="legend-dot" style="background:${getCompanyColor(name, idx)}"></span>${escHtml(name)}</span>`
   ).join("");
 
   const W = 560, H = 248, padL = 52, padR = 24, padT = 16, padB = 32;
@@ -660,7 +791,7 @@ function renderAnalyticsCharts() {
   const minVal = Math.min(...vals, 0);
   const span = Math.max(maxVal - minVal, 1);
 
-  const xPos = idx => padL + (idx / (years.length - 1)) * (W - padL - padR);
+  const xPos = idx => years.length === 1 ? (padL + W - padR) / 2 : padL + (idx / (years.length - 1)) * (W - padL - padR);
   const yPos = v => padT + (1 - (v - minVal) / span) * (H - padT - padB);
 
   let grid = "";
@@ -675,10 +806,10 @@ function renderAnalyticsCharts() {
   });
 
   let paths = "";
-  comps.forEach(comp => {
-    const color = COMP_COLORS[comp] || "#fafafa";
+  comps.forEach((comp, cIdx) => {
+    const color = getCompanyColor(comp, cIdx);
     const pts = years.map((yr, idx) => {
-      const rec = state.metrics.find(m => m.company_name === comp && m.fiscal_year === yr);
+      const rec = state.metrics.find(m => m.company_name === comp && Number(m.fiscal_year) === yr);
       const v = rec ? Number(rec[metricKey] || 0) : 0;
       return { x: xPos(idx), y: yPos(v), v, yr };
     });
@@ -690,20 +821,21 @@ function renderAnalyticsCharts() {
   });
   document.getElementById("trendChartBox").innerHTML = `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;">${grid}${paths}</svg>`;
 
-  // Horizontal Ranked Bar Chart
+  // Horizontal Ranked Bar Chart (auto-scales height for >6 companies)
   const barYr = Number(document.getElementById("barYearSel").value);
   const barKey = document.getElementById("barMetricSel").value;
-  const rows = state.metrics.filter(m => m.fiscal_year === barYr).sort((a, b) => Number(b[barKey] || 0) - Number(a[barKey] || 0));
+  const rows = state.metrics.filter(m => Number(m.fiscal_year) === barYr).sort((a, b) => Number(b[barKey] || 0) - Number(a[barKey] || 0));
   const bMax = Math.max(...rows.map(r => Number(r[barKey] || 0)), 1);
-  const BW = 460, BH = 248, bPadL = 74, bPadR = 64, rowH = 36;
+  const rowH = 36;
+  const BW = 460, BH = Math.max(248, 28 + rows.length * rowH), bPadL = 74, bPadR = 64;
 
   let bars = "";
   rows.forEach((r, idx) => {
     const val = Number(r[barKey] || 0);
     const y = 16 + idx * rowH;
     const w = Math.max(4, (val / bMax) * (BW - bPadL - bPadR));
-    const color = COMP_COLORS[r.company_name] || "#fafafa";
-    bars += `<text x="${bPadL - 10}" y="${y + 14}" text-anchor="end" font-size="12" fill="#d4d4d8">${r.company_name}</text>`;
+    const color = getCompanyColor(r.company_name, idx);
+    bars += `<text x="${bPadL - 10}" y="${y + 14}" text-anchor="end" font-size="12" fill="#d4d4d8">${escHtml(r.company_name)}</text>`;
     bars += `<rect x="${bPadL}" y="${y + 3}" width="${BW - bPadL - bPadR}" height="14" rx="4" fill="rgba(255,255,255,0.04)"/>`;
     bars += `<rect x="${bPadL}" y="${y + 3}" width="${w.toFixed(1)}" height="14" rx="4" fill="${color}" opacity="0.88"/>`;
     bars += `<text x="${(bPadL + w + 8).toFixed(1)}" y="${y + 14}" font-size="11.5" font-family="JetBrains Mono, monospace" fill="#fafafa">${val}</text>`;
@@ -762,7 +894,9 @@ function exportFinancialCsv() {
   const blob = new Blob(["\uFEFF" + lines.join("\n")], { type: "text/csv;charset=utf-8;" });
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
-  a.download = "finsight_a_share_financials_2022_2025.csv";
+  const yrs = state.metrics.map(m => Number(m.fiscal_year)).filter(Boolean);
+  const span = yrs.length ? `${Math.min(...yrs)}_${Math.max(...yrs)}` : "all";
+  a.download = `finsight_a_share_financials_${span}.csv`;
   a.click();
 }
 

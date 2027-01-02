@@ -96,10 +96,18 @@ class FinancialRAGRetriever:
                 self.client.delete_collection(name)
             except Exception:
                 pass
-        col = self.client.get_or_create_collection(name=name, metadata={"hnsw:space": "cosine"})
         texts = [c.content for c in chunks]
         embedder.fit_if_needed(texts)
         embeddings = embedder.embed_documents(texts)
+        embed_dim = len(embeddings[0]) if embeddings else 0
+        col = self.client.get_or_create_collection(
+            name=name,
+            metadata={
+                "hnsw:space": "cosine",
+                "embedding_backend": embedder.backend_name,
+                "embedding_dim": embed_dim,
+            },
+        )
 
         batch_size = 200
         for i in range(0, len(chunks), batch_size):
@@ -122,9 +130,42 @@ class FinancialRAGRetriever:
                 ],
             )
 
+    def _is_collection_compatible(self, name: str, embedder: EmbeddingProvider) -> bool:
+        try:
+            col = self.client.get_collection(name)
+            if col.count() == 0:
+                return False
+            meta = col.metadata or {}
+            stored_backend = meta.get("embedding_backend")
+            if stored_backend and stored_backend != embedder.backend_name:
+                return False
+
+            peek = col.peek(limit=1)
+            stored_embs = peek.get("embeddings")
+            stored_dim = len(stored_embs[0]) if stored_embs is not None and len(stored_embs) > 0 else 0
+            if embedder._remote is None:
+                if embedder._local is None or embedder._local.svd is None:
+                    return False
+                local_dim = int(embedder._local.svd.n_components)
+                if stored_dim and stored_dim != local_dim:
+                    return False
+            else:
+                # Legacy collections without metadata built by local TF-IDF (<=256d) cannot match remote 1024d+ models
+                if stored_backend is None and stored_dim and stored_dim <= 256:
+                    return False
+            return True
+        except Exception:
+            return False
+
     def ensure_ready(self) -> None:
         existing = {c.name for c in self.client.list_collections()}
-        if "finsight_naive_v1" not in existing or "finsight_table_aware_v2" not in existing or self._bm25 is None:
+        if (
+            "finsight_naive_v1" not in existing
+            or "finsight_table_aware_v2" not in existing
+            or self._bm25 is None
+            or not self._is_collection_compatible("finsight_naive_v1", self.embedder_v1)
+            or not self._is_collection_compatible("finsight_table_aware_v2", self.embedder_v2)
+        ):
             self.build_indexes(force_rebuild=True)
 
     @staticmethod
@@ -157,7 +198,20 @@ class FinancialRAGRetriever:
         q_emb = self.embedder_v1.embed_query(query)
         # Note: Baseline v1 intentionally searches without metadata filter or BM25 to reflect naive RAG
         n_results = min(top_k, max(1, col.count()))
-        res = col.query(query_embeddings=[q_emb], n_results=n_results, include=["documents", "metadatas", "distances"])
+        try:
+            res = col.query(query_embeddings=[q_emb], n_results=n_results, include=["documents", "metadatas", "distances"])
+        except Exception as exc:
+            if "dimension" in str(exc).lower():
+                self.build_indexes(force_rebuild=True)
+                col = self.client.get_collection("finsight_naive_v1")
+                q_emb = self.embedder_v1.embed_query(query)
+                res = col.query(
+                    query_embeddings=[q_emb],
+                    n_results=min(top_k, max(1, col.count())),
+                    include=["documents", "metadatas", "distances"],
+                )
+            else:
+                raise
         out: list[RetrievedChunk] = []
         ids = res["ids"][0]
         docs = res["documents"][0]
@@ -203,7 +257,7 @@ class FinancialRAGRetriever:
         effective_years = [y for y in (years or []) if y in indexed_years] or None
         where = self._build_where_filter(companies, effective_years)
 
-        # 1) Dense vector retrieval from ChromaDB
+        # 1) Dense vector retrieval from ChromaDB (with automatic rebuild on embedding dimension mismatch)
         try:
             vec_res = col.query(
                 query_embeddings=[q_emb],
@@ -217,12 +271,23 @@ class FinancialRAGRetriever:
                     n_results=min(candidate_k, max(1, col.count())),
                     include=["documents", "metadatas", "distances"],
                 )
-        except Exception:
-            vec_res = col.query(
-                query_embeddings=[q_emb],
-                n_results=min(candidate_k, max(1, col.count())),
-                include=["documents", "metadatas", "distances"],
-            )
+        except Exception as exc:
+            if "dimension" in str(exc).lower():
+                self.build_indexes(force_rebuild=True)
+                col = self.client.get_collection("finsight_table_aware_v2")
+                q_emb = self.embedder_v2.embed_query(query)
+                vec_res = col.query(
+                    query_embeddings=[q_emb],
+                    n_results=min(candidate_k, max(1, col.count())),
+                    where=where,
+                    include=["documents", "metadatas", "distances"],
+                )
+            else:
+                vec_res = col.query(
+                    query_embeddings=[q_emb],
+                    n_results=min(candidate_k, max(1, col.count())),
+                    include=["documents", "metadatas", "distances"],
+                )
 
         vec_rank: dict[str, tuple[int, float]] = {}
         for rank_idx, (cid, dist) in enumerate(zip(vec_res["ids"][0], vec_res["distances"][0]), start=1):

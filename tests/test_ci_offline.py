@@ -147,6 +147,20 @@ def test_pdf_table_parser_cross_page_header_and_hybrid_rag(tmp_path: Path):
     assert hits
     assert any("69.57" in h.chunk.content and h.chunk.page_num == 2 for h in hits)
 
+    # Verify switching embedding backend / mismatched ChromaDB dimension auto-rebuilds instead of crashing
+    col_v2 = retriever.client.get_collection("finsight_table_aware_v2")
+    assert col_v2.metadata.get("embedding_backend") == retriever.embedder_v2.backend_name
+    retriever.client.delete_collection("finsight_table_aware_v2")
+    mismatched_col = retriever.client.get_or_create_collection(
+        name="finsight_table_aware_v2",
+        metadata={"hnsw:space": "cosine", "embedding_backend": "remote:BAAI/bge-m3", "embedding_dim": 1024},
+    )
+    mismatched_col.upsert(ids=["stale_1"], documents=["stale"], embeddings=[[0.1] * 1024], metadatas=[{"company": "宁德时代"}])
+
+    recovered_hits = retriever.retrieve_hybrid_rerank("CashDividend_10 69.57", companies=["宁德时代"], years=[2025], top_k=3)
+    assert recovered_hits
+    assert any("69.57" in h.chunk.content for h in recovered_hits)
+
 
 def test_true_sse_streaming_emits_nodes_and_real_llm_stream_tokens(monkeypatch):
     """Verify /api/chat/stream emits LangGraph node updates live and streams real LLM tokens via stream_chat."""

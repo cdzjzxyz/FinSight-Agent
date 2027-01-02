@@ -329,7 +329,8 @@ class FinSightAgentOrchestrator:
                                 "你是 FinSight-Agent 投研总规划师（Planner）。根据用户问题规划路由：\n"
                                 f"- sql_only：精确年度财务指标查询、多公司对比、排序、增速/均值计算（{yr_span}年营收/净利/扣非/毛利率/净利率/ROE/负债率/研发费用/经营现金流/净现比）。\n"
                                 "- rag_only：年报原文细节、分红预案、前十名股东、分季度数据、主营业务介绍、核心竞争力、风险因素、审计机构。\n"
-                                "- hybrid_research：既需要精确财务指标趋势/对比，又需要结合年报原文解释经营原因、业务结构、分红或风险的深度投研问题。\n"
+                                "- hybrid_research：既需要精确财务指标趋势/对比，又需要结合年报原文或实时行情/估值/公告的深度投研问题（对已覆盖公司优先使用 hybrid_research，严禁仅选 live_market 跳过本地 SQL 与年报 PDF）。\n"
+                                "- live_market：仅用于尚未本地入库的全市场其他 A 股标的。\n"
                                 "- out_of_scope：与A股财报投研无关的问题。\n"
                                 f"当前已覆盖公司（共 {len(covered_names)} 家）：{covered_str}。"
                             ),
@@ -371,10 +372,24 @@ class FinSightAgentOrchestrator:
             if extra_live:
                 plan.live_companies = extra_live
                 plan.need_live = True
-                if plan.intent in {"sql_only", "rag_only"}:
+                if companies:
+                    # Covered local DB/PDF company + live market hints -> run triple-engine (SQL + Hybrid RAG + Live)
                     plan.intent = "hybrid_research"
                     plan.need_sql = True
-                    plan.need_rag = bool(companies)
+                    plan.need_rag = True
+                    if not plan.rag_subquery:
+                        plan.rag_subquery = self._build_rag_subquery(query, plan.companies, plan.years)
+                elif plan.intent in {"sql_only", "rag_only"}:
+                    plan.intent = "hybrid_research"
+                    plan.need_sql = True
+                    plan.need_rag = False
+            elif companies and plan.intent == "live_market":
+                # Guard against LLM returning live_market for an already-ingested company
+                plan.intent = "hybrid_research"
+                plan.need_sql = True
+                plan.need_rag = True
+                if not plan.rag_subquery:
+                    plan.rag_subquery = self._build_rag_subquery(query, plan.companies, plan.years)
 
         traces.append(
             NodeTrace(
@@ -736,14 +751,17 @@ class FinSightAgentOrchestrator:
                 )
             )
             for ann in (snap.get("announcements") or [])[:2]:
+                raw_title = str(ann.get("title") or "").strip()
+                short_title = raw_title if len(raw_title) <= 18 else raw_title[:18] + "…"
+                label_text = f"{ann.get('publish_date', '')} · {short_title or name}"
                 citations.append(
                     Citation(
                         source_type="live_market",
-                        label=f"[巨潮公告 {ann.get('publish_date', '')}: {name}]",
+                        label=f"[巨潮公告 {label_text}]",
                         company=name,
                         stock_code=code,
                         url=ann.get("pdf_url", ""),
-                        excerpt=ann.get("title", ""),
+                        excerpt=raw_title,
                     )
                 )
         seen: set[tuple[str, int, int]] = set()

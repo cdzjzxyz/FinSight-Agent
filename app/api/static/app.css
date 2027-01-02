@@ -1807,6 +1807,46 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .job-status.failed { background: var(--semantic-down-soft); color: var(--semantic-down); }
 .job-status.running, .job-status.pending { background: var(--semantic-cite-soft); color: var(--semantic-cite); }
 
+/* Reusable Obsidian Pagination Bar */
+.pager-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-top: 10px;
+  margin-top: 2px;
+  border-top: 1px solid var(--border-subtle);
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.pager-left, .pager-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.pager-info { font-family: var(--font-mono); font-size: 11.5px; color: var(--text-secondary); }
+.pager-size { height: 28px; font-size: 11.5px; padding: 0 8px; }
+.pager-btns { display: inline-flex; align-items: center; gap: 4px; }
+.pager-btn {
+  min-width: 28px;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-canvas);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  cursor: pointer;
+  transition: background 0.14s, color 0.14s, border-color 0.14s;
+}
+.pager-btn:hover:not(:disabled) { background: var(--bg-elevated); color: var(--text-primary); border-color: var(--border-default); }
+.pager-btn.active { background: var(--text-primary); color: var(--bg-canvas); border-color: var(--text-primary); font-weight: 600; }
+.pager-btn:disabled { opacity: 0.35; cursor: not-allowed; }
+.pager-ellipsis { padding: 0 3px; color: var(--text-muted); }
+
 /* ==================== RESPONSIVE ==================== */
 @media (max-width: 1180px) {
   .index-grid, .stock-kpi-strip { grid-template-columns: repeat(3, minmax(0, 1fr)); }

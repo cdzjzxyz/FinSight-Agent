@@ -345,7 +345,7 @@ document.addEventListener("keydown", (evt) => {
 });
 
 function closeOverlays() {
-  ["backdrop", "pdfDrawer", "inspectorDrawer", "memoryDrawer", "llmModal", "stockDrawer", "ingestModal"].forEach(id => {
+  ["backdrop", "pdfDrawer", "memoryDrawer", "llmModal", "stockDrawer", "ingestModal"].forEach(id => {
     const el = document.getElementById(id);
     if (el) el.classList.remove("open");
   });
@@ -1828,16 +1828,6 @@ async function submitCompanyIngest() {
   }
 }
 
-function openInspectorDrawer(tab = "trace") {
-  closeOverlays();
-  document.getElementById("backdrop").classList.add("open");
-  document.getElementById("inspectorDrawer").classList.add("open");
-  switchInspectorTab(tab);
-}
-function switchInspectorTab(tab) {
-  document.querySelectorAll(".drawer-tab").forEach(b => b.classList.toggle("active", b.dataset.itab === tab));
-  document.querySelectorAll(".drawer-tab-pane").forEach(p => p.classList.toggle("active", p.id === `itab-${tab}`));
-}
 function openMemoryDrawer() {
   closeOverlays();
   document.getElementById("backdrop").classList.add("open");
@@ -2116,9 +2106,28 @@ function askPreset(text) {
   sendQuery();
 }
 
+function _renderCitationChipsHtml(citations, sqlRowCount = 0) {
+  return (citations || []).map(c => {
+    if (c.source_type === "annual_report" && c.company && c.fiscal_year && c.page_num) {
+      return `<button type="button" class="source-chip" onclick="openPdfDrawer('${escHtml(c.company)}', ${c.fiscal_year}, ${c.page_num})"><span class="source-dot"></span>${escHtml(c.company)} ${c.fiscal_year}年报 · P${c.page_num}</button>`;
+    }
+    if (c.source_type === "live_market") {
+      return c.url
+        ? `<a class="source-chip live" href="${escHtml(c.url)}" target="_blank" rel="noopener noreferrer"><span class="source-dot live"></span>${escHtml(String(c.label || "").replace(/^\[|\]$/g, ""))}</a>`
+        : `<span class="source-chip live"><span class="source-dot live"></span>${escHtml(String(c.label || "").replace(/^\[|\]$/g, ""))}</span>`;
+    }
+    return `<span class="source-chip db"><span class="source-dot db"></span>审计财务库${sqlRowCount ? ` · ${sqlRowCount}条` : ""}</span>`;
+  }).join("");
+}
+
 function renderStaticTurn(container, t) {
   const turn = document.createElement("article");
   turn.className = "turn-block";
+  const traceHtml = (t.traces || []).map(tr => {
+    const { label, desc } = formatTraceStep(tr);
+    return `<div class="stepper-item ${tr.node === "parallel_research" ? "highlight" : ""}"><div><span class="stepper-name">${escHtml(label)}</span><span class="stepper-det">${escHtml(desc)}</span></div><span class="stepper-ms">${tr.latency_ms ?? 0}ms</span></div>`;
+  }).join("");
+  const citHtml = _renderCitationChipsHtml(t.citations || [], t.sqlRows || 0);
   turn.innerHTML = `
     <h2 class="turn-question">${escHtml(t.question)}</h2>
     <div class="trace-disclosure">
@@ -2126,8 +2135,12 @@ function renderStaticTurn(container, t) {
         <span class="trace-summary-left"><span class="trace-ok-dot"></span><span class="trace-summary-text">${escHtml(t.summary || "历史投研记录")}</span></span>
         ${SVG.chevron}
       </button>
-      <div class="trace-drawer-body"><div class="sql-slot">${t.sql ? `<div class="sql-code-block">${escHtml(t.sql)}</div>` : ""}</div></div>
+      <div class="trace-drawer-body">
+        ${traceHtml ? `<div class="stepper-list">${traceHtml}</div>` : ""}
+        <div class="sql-slot">${t.sql ? `<div class="sql-code-block">${escHtml(t.sql)}</div>` : ""}</div>
+      </div>
     </div>
+    ${citHtml ? `<div class="source-strip">${citHtml}</div>` : ""}
     <div class="prose">${renderMarkdown(t.answer || "")}</div>`;
   container.appendChild(turn);
 }
@@ -2190,10 +2203,6 @@ async function sendQuery() {
   const stepperList = disclosure.querySelector(".stepper-list");
   const sqlSlot = disclosure.querySelector(".sql-slot");
 
-  document.getElementById("inspTraceList").innerHTML = "";
-  document.getElementById("inspCitList").innerHTML = `<div style="font-size:12.5px;color:var(--text-muted);">检索中…</div>`;
-  document.getElementById("inspSqlBox").innerHTML = `<div style="font-size:12.5px;color:var(--text-muted);">等待 SQL 子代理…</div>`;
-
   input.value = "";
   btn.disabled = true;
 
@@ -2220,6 +2229,8 @@ async function sendQuery() {
     let pdfCitCount = 0;
     let liveCompanies = [];
     let lastSqlText = "";
+    const turnTraces = [];
+    let turnCitations = [];
 
     while (true) {
       const { value, done } = await reader.read();
@@ -2238,34 +2249,20 @@ async function sendQuery() {
           if (curEvent === "plan") {
             liveCompanies = Array.isArray(payload.live_companies) ? payload.live_companies : [];
           } else if (curEvent === "trace") {
+            turnTraces.push(payload);
             const { label, desc } = formatTraceStep(payload);
             const stepHtml = `<div class="stepper-item ${payload.node === "parallel_research" ? "highlight" : ""}"><div><span class="stepper-name">${escHtml(label)}</span><span class="stepper-det">${escHtml(desc)}</span></div><span class="stepper-ms">${payload.latency_ms}ms</span></div>`;
             stepperList.innerHTML += stepHtml;
-            document.getElementById("inspTraceList").innerHTML += stepHtml;
           } else if (curEvent === "sql") {
             sqlRowCount = payload.row_count || 0;
             lastSqlText = payload.sql || "";
             const sqlHtml = `<div class="sql-audit-meta"><strong>${payload.guardrail_passed ? "只读 AST 护栏通过" : "护栏已拦截"} · 返回 ${payload.row_count} 行</strong><span class="mono">${payload.latency_ms}ms</span></div><div class="sql-code-block">${escHtml(payload.sql)}</div>`;
             sqlSlot.innerHTML = sqlHtml;
-            document.getElementById("inspSqlBox").innerHTML = sqlHtml;
           } else if (curEvent === "citations" && payload.length) {
+            turnCitations = payload;
             sourceStrip.style.display = "flex";
             pdfCitCount = payload.filter(c => c.source_type === "annual_report").length;
-            sourceStrip.innerHTML = payload.map(c => {
-              if (c.source_type === "annual_report" && c.company && c.fiscal_year && c.page_num) {
-                return `<button type="button" class="source-chip" onclick="openPdfDrawer('${c.company}', ${c.fiscal_year}, ${c.page_num})"><span class="source-dot"></span>${escHtml(c.company)} ${c.fiscal_year}年报 · P${c.page_num}</button>`;
-              }
-              if (c.source_type === "live_market") {
-                return c.url
-                  ? `<a class="source-chip live" href="${escHtml(c.url)}" target="_blank" rel="noopener noreferrer"><span class="source-dot live"></span>${escHtml(c.label.replace(/^\[|\]$/g, ""))}</a>`
-                  : `<span class="source-chip live"><span class="source-dot live"></span>${escHtml(c.label.replace(/^\[|\]$/g, ""))}</span>`;
-              }
-              return `<span class="source-chip db"><span class="source-dot db"></span>审计财务库 · ${sqlRowCount || ""}条</span>`;
-            }).join("");
-            document.getElementById("inspCitList").innerHTML = payload.map(c => {
-              const isPdf = c.source_type === "annual_report" && c.company && c.fiscal_year && c.page_num;
-              return `<div class="chunk-entry" style="${isPdf ? "cursor:pointer;" : ""}" ${isPdf ? `onclick="openPdfDrawer('${c.company}', ${c.fiscal_year}, ${c.page_num})"` : ""}><div class="chunk-meta"><span style="color:var(--text-primary);font-weight:500;">${escHtml(c.label)}</span><span>${isPdf ? "查看原页 →" : "来源"}</span></div><div style="font-size:12px;color:var(--text-secondary);line-height:1.55;">${escHtml(cleanExcerptPreview(c.excerpt))}</div></div>`;
-            }).join("");
+            sourceStrip.innerHTML = _renderCitationChipsHtml(payload, sqlRowCount);
           } else if (curEvent === "error") {
             statusDot.classList.add("guard");
             prose.innerHTML = `<p style="color:var(--semantic-down)">${escHtml(payload.message || "流式生成异常")}</p>`;
@@ -2320,7 +2317,7 @@ async function sendQuery() {
               followupStrip.innerHTML = fqs.map(fq => `<button type="button" class="followup-chip" onclick='askPreset(${JSON.stringify(fq)})'>${escHtml(fq)} →</button>`).join("");
               followupStrip.style.display = "flex";
 
-              upsertThreadTurn({ question: q, answer: answerText, summary: summaryStr, sql: lastSqlText });
+              upsertThreadTurn({ question: q, answer: answerText, summary: summaryStr, sql: lastSqlText, sqlRows: sqlRowCount, traces: turnTraces, citations: turnCitations });
             }
             refreshMemory();
           }

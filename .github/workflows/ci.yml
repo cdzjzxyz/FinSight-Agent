@@ -1,0 +1,36 @@
+name: FinSight-Agent CI
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+
+jobs:
+  python-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+      - name: Install Python dependencies
+        run: pip install -r requirements.txt
+      - name: Syntax check Python modules
+        run: python -m compileall -q app mcp_server eval scripts tests
+      - name: Seed local SQLite database from docker/mysql/init.sql
+        run: python scripts/seed_sqlite_from_init_sql.py
+      - name: Run offline unit & integration tests
+        run: |
+          pytest -v tests/test_ingest.py tests/test_ci_offline.py
+          pytest -v tests/test_finsight.py -k "sql_guardrail or sql_reflection or long_term_memory or anti_hallucination"
+
+  docker-compose-validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate docker-compose.yml configuration
+        run: |
+          cp .env.example .env
+          docker compose -f docker-compose.yml config -q

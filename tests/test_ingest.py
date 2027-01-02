@@ -105,7 +105,10 @@ def test_upsert_company_and_metrics_idempotent(tmp_path: Path):
 
 def test_async_manager_lifecycle_mocked(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     import app.ingest.service as svc
+    from app.memory import long_term_memory
 
+    orig_aliases = dict(COMPANY_ALIASES)
+    orig_known = list(long_term_memory.KNOWN_COMPANIES)
     db_path = tmp_path / "test.db"
     _init_temp_db(db_path)
     monkeypatch.setattr(
@@ -135,11 +138,16 @@ def test_async_manager_lifecycle_mocked(tmp_path: Path, monkeypatch: pytest.Monk
         manifest_path=tmp_path / "manifest.json",
         on_indexed=lambda c: {"reindexed": True, "company": c["company_name"]},
     )
-    job = mgr.submit("000858", years=[2025], run_async=False)
-    assert job.status == "completed"
-    assert job.progress_pct == 100
-    assert job.result["metrics_rows"] == 1
-    assert COMPANY_ALIASES.get("000858") == "五粮液"
+    try:
+        job = mgr.submit("000858", years=[2025], run_async=False)
+        assert job.status == "completed"
+        assert job.progress_pct == 100
+        assert job.result["metrics_rows"] == 1
+        assert COMPANY_ALIASES.get("000858") == "五粮液"
+    finally:
+        COMPANY_ALIASES.clear()
+        COMPANY_ALIASES.update(orig_aliases)
+        long_term_memory.KNOWN_COMPANIES[:] = orig_known
 
 
 def test_ingest_api_validation_and_404():

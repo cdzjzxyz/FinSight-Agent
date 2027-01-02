@@ -1592,8 +1592,14 @@ async function loadIngestJobs() {
 
 // ==================== VIEW 5: 100% DYNAMIC EVAL LAB ====================
 
+let _evalPollTimer = null;
+
 async function loadEvalData() {
-  const [sumR, dsR] = await Promise.all([fetch("/api/eval/summary"), fetch("/api/eval/dataset")]);
+  const [sumR, dsR, jobR] = await Promise.all([
+    fetch("/api/eval/summary"),
+    fetch("/api/eval/dataset"),
+    fetch("/api/eval/run").catch(() => null),
+  ]);
   state.evalSummary = await sumR.json();
   state.evalDataset = (await dsR.json()).items || [];
   if (state.evalSummary?.summary?.length) {
@@ -1602,6 +1608,84 @@ async function loadEvalData() {
   populateEvalCategoryFilter();
   renderEvalView();
   renderEvalDatasetTable();
+  if (jobR && jobR.ok) {
+    const jd = await jobR.json();
+    if (jd.job && jd.job.status === "running") {
+      showEvalProgress(jd.job);
+      pollEvalJob(jd.job.job_id);
+    }
+  }
+}
+
+function showEvalProgress(job) {
+  const panel = document.getElementById("evalProgressPanel");
+  const msg = document.getElementById("evalProgressMsg");
+  const pct = document.getElementById("evalProgressPct");
+  const fill = document.getElementById("evalProgressFill");
+  const btn = document.getElementById("evalRunBtn");
+  if (!panel) return;
+  panel.style.display = "flex";
+  if (msg) msg.textContent = job.message || job.status;
+  if (pct) pct.textContent = `${job.progress_pct ?? 0}%`;
+  if (fill) {
+    fill.style.width = `${job.progress_pct ?? 0}%`;
+    fill.style.background = job.status === "failed" ? "var(--semantic-down)" : (job.status === "completed" ? "var(--semantic-up)" : "var(--text-primary)");
+  }
+  if (btn) {
+    btn.disabled = job.status === "running";
+    btn.textContent = job.status === "running" ? "测评运行中…" : "重新测评";
+  }
+}
+
+function pollEvalJob(jobId) {
+  if (_evalPollTimer) clearInterval(_evalPollTimer);
+  const tick = async () => {
+    try {
+      const r = await fetch(`/api/eval/run/${encodeURIComponent(jobId)}`);
+      if (!r.ok) return;
+      const job = await r.json();
+      showEvalProgress(job);
+      if (job.status === "completed") {
+        clearInterval(_evalPollTimer);
+        _evalPollTimer = null;
+        if (job.report && job.report.summary) {
+          state.evalSummary = job.report;
+          state.evalBadCaseRound = job.report.summary[0].round;
+          renderEvalView();
+          renderEvalDatasetTable();
+        } else {
+          await loadEvalData();
+        }
+      } else if (job.status === "failed") {
+        clearInterval(_evalPollTimer);
+        _evalPollTimer = null;
+      }
+    } catch (_) {}
+  };
+  _evalPollTimer = setInterval(tick, 1200);
+}
+
+async function startEvalRun() {
+  const suite = document.getElementById("evalSuiteSel")?.value || "smoke";
+  const engine = document.getElementById("evalEngineSel")?.value || "grounded_local";
+  const btn = document.getElementById("evalRunBtn");
+  if (btn) { btn.disabled = true; btn.textContent = "启动中…"; }
+  try {
+    const r = await fetch("/api/eval/run", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ suite, engine }),
+    });
+    const d = await r.json();
+    if (!r.ok) {
+      showEvalProgress({ status: "failed", progress_pct: 0, message: d.detail || "启动失败" });
+      return;
+    }
+    showEvalProgress(d);
+    pollEvalJob(d.job_id);
+  } catch (err) {
+    showEvalProgress({ status: "failed", progress_pct: 0, message: `请求失败：${err.message}` });
+  }
 }
 
 function populateEvalCategoryFilter() {

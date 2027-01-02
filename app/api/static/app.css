@@ -1807,6 +1807,21 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .job-status.failed { background: var(--semantic-down-soft); color: var(--semantic-down); }
 .job-status.running, .job-status.pending { background: var(--semantic-cite-soft); color: var(--semantic-cite); }
 
+/* Eval Lab Re-run Progress */
+.eval-progress-panel { padding: 12px 16px; gap: 8px; }
+.eval-progress-track {
+  height: 5px;
+  border-radius: 999px;
+  background: var(--bg-elevated);
+  overflow: hidden;
+}
+.eval-progress-fill {
+  height: 100%;
+  background: var(--text-primary);
+  border-radius: 999px;
+  transition: width 0.25s ease;
+}
+
 /* Reusable Obsidian Pagination Bar */
 .pager-bar {
   display: flex;

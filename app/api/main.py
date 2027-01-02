@@ -187,51 +187,34 @@ async def chat_stream(req: ChatRequest) -> StreamingResponse:
     orch = get_orchestrator()
 
     async def event_generator() -> AsyncGenerator[str, None]:
-        t0 = time.perf_counter()
+        loop = asyncio.get_running_loop()
+        queue: asyncio.Queue[tuple[str, Any] | None] = asyncio.Queue()
+        stream_error: list[BaseException] = []
+
+        def _producer() -> None:
+            try:
+                for event_name, payload in orch.stream_events(req):
+                    loop.call_soon_threadsafe(queue.put_nowait, (event_name, payload))
+            except BaseException as exc:  # pragma: no cover - surfaced to SSE consumer
+                stream_error.append(exc)
+            finally:
+                loop.call_soon_threadsafe(queue.put_nowait, None)
+
         yield _sse_event("status", {"stage": "running", "message": "正在执行记忆召回与任务规划..."})
+        worker = loop.run_in_executor(None, _producer)
 
-        # Run LangGraph orchestration in worker thread so FastAPI event loop stays responsive
-        resp: ChatResponse = await asyncio.to_thread(orch.run, req)
+        try:
+            while True:
+                item = await queue.get()
+                if item is None:
+                    break
+                event_name, payload = item
+                yield _sse_event(event_name, payload)
+        finally:
+            await worker
 
-        if resp.plan is not None:
-            yield _sse_event("plan", resp.plan.model_dump())
-
-        for trace in resp.traces:
-            yield _sse_event("trace", trace.model_dump())
-
-        if resp.sql_result is not None:
-            yield _sse_event("sql", resp.sql_result.model_dump())
-
-        if resp.citations:
-            yield _sse_event("citations", [c.model_dump() for c in resp.citations])
-
-        # Stream answer tokens smoothly for low-TTFT UX
-        text = resp.answer
-        chunk_size = 24
-        first_token_sent = False
-        ttft_ms = 0.0
-        for i in range(0, len(text), chunk_size):
-            piece = text[i : i + chunk_size]
-            if not first_token_sent:
-                ttft_ms = round((time.perf_counter() - t0) * 1000, 2)
-                first_token_sent = True
-            yield _sse_event("token", {"delta": piece})
-            await asyncio.sleep(0.008)
-
-        yield _sse_event(
-            "done",
-            {
-                "intent": resp.intent,
-                "cache_hit": resp.cache_hit,
-                "llm_mode": resp.llm_mode,
-                "steps_used": resp.steps_used,
-                "ttft_ms": ttft_ms or resp.ttft_ms,
-                "total_latency_ms": round((time.perf_counter() - t0) * 1000, 2),
-                "total_prompt_tokens": resp.total_prompt_tokens,
-                "total_completion_tokens": resp.total_completion_tokens,
-                "recalled_memories": [m.model_dump() for m in resp.recalled_memories],
-            },
-        )
+        if stream_error:
+            raise stream_error[0]
 
     return StreamingResponse(
         event_generator(),

@@ -146,3 +146,115 @@ def test_pdf_table_parser_cross_page_header_and_hybrid_rag(tmp_path: Path):
     )
     assert hits
     assert any("69.57" in h.chunk.content and h.chunk.page_num == 2 for h in hits)
+
+
+def test_true_sse_streaming_emits_nodes_and_real_llm_stream_tokens(monkeypatch):
+    """Verify /api/chat/stream emits LangGraph node updates live and streams real LLM tokens via stream_chat."""
+    from fastapi.testclient import TestClient
+
+    from app.agent.graph import FinSightAgentOrchestrator
+    from app.api import main as api_main
+    from app.llm.client import LLMCallResult, LLMClient
+    from app.schemas import ChatRequest, ResearchPlan
+
+    if not DEFAULT_SQLITE_PATH.exists():
+        seed_sqlite_from_init_sql()
+
+    expected_deltas = ["核心结论：", "宁德时代 2025 年", "归母净利润 722.01 亿元。"]
+    stream_called = {"count": 0}
+
+    class FakeLiveLLM(LLMClient):
+        @property
+        def is_live(self) -> bool:
+            return True
+
+        def chat_structured(self, messages, schema, max_retries=2):
+            return (
+                ResearchPlan(
+                    intent="sql_only",
+                    companies=["宁德时代"],
+                    years=[2025],
+                    metrics=["net_profit_yi"],
+                    sub_tasks=["SQL 精确取数"],
+                    need_sql=True,
+                    need_rag=False,
+                    rationale="精确年度指标查询",
+                ),
+                10,
+                10,
+            )
+
+        def chat(self, messages, temperature=None, max_tokens=1600):
+            # TextToSQLEngine uses chat() for SQL generation; synthesis must use stream_chat()
+            joined = " ".join(m.get("content", "") for m in messages)
+            if "生成只读 SQL" in joined or "SQL" in messages[-1].get("content", ""):
+                return LLMCallResult(
+                    text=(
+                        "SELECT company_name, fiscal_year, net_profit_yi "
+                        "FROM financial_annual_metrics "
+                        "WHERE company_name = '宁德时代' AND fiscal_year = 2025 LIMIT 5"
+                    ),
+                    prompt_tokens=15,
+                    completion_tokens=20,
+                    model="fake-live",
+                    live=True,
+                )
+            raise AssertionError("Streaming synthesis must call stream_chat(), not blocking chat()")
+
+        def stream_chat(self, messages, temperature=None, max_tokens=1800):
+            stream_called["count"] += 1
+            for delta in expected_deltas:
+                yield delta
+
+    orch = FinSightAgentOrchestrator(llm_client=FakeLiveLLM())
+    events = list(
+        orch.stream_events(
+            ChatRequest(
+                query="宁德时代 2025 年归母净利润是多少亿元？",
+                session_id="ci-stream-1",
+                user_id="ci-user",
+                mode="dual_engine",
+                use_cache=False,
+            )
+        )
+    )
+    event_names = [name for name, _ in events]
+    assert stream_called["count"] == 1
+    assert "plan" in event_names
+    assert "sql" in event_names
+    assert "citations" in event_names
+    assert "done" in event_names
+
+    first_token_idx = event_names.index("token")
+    assert event_names.index("plan") < first_token_idx
+    assert event_names.index("sql") < first_token_idx
+    assert event_names.index("citations") < first_token_idx
+
+    token_deltas = [payload["delta"] for name, payload in events if name == "token"]
+    assert token_deltas == expected_deltas
+
+    done_payload = dict(events)["done"]
+    assert done_payload["llm_mode"] == "live_llm"
+    assert done_payload["intent"] == "sql_only"
+
+    # Also verify FastAPI /api/chat/stream SSE framing end-to-end
+    monkeypatch.setattr(api_main, "get_orchestrator", lambda: orch)
+    client = TestClient(api_main.app)
+    with client.stream(
+        "POST",
+        "/api/chat/stream",
+        json={
+            "query": "宁德时代 2025 年归母净利润是多少亿元？",
+            "session_id": "ci-stream-http",
+            "use_cache": False,
+        },
+    ) as resp:
+        assert resp.status_code == 200
+        raw_sse = "".join(resp.iter_text())
+    assert stream_called["count"] == 2
+    assert "event: plan" in raw_sse
+    assert "event: sql" in raw_sse
+    assert "event: token" in raw_sse
+    assert "722.01 亿元" in raw_sse
+    assert "event: done" in raw_sse
+

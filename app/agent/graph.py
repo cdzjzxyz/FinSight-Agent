@@ -20,7 +20,7 @@ from __future__ import annotations
 import re
 import time
 from concurrent.futures import ThreadPoolExecutor
-from typing import Any, Literal, TypedDict
+from typing import Any, Iterator, Literal, TypedDict
 
 from langgraph.graph import END, START, StateGraph
 
@@ -113,9 +113,10 @@ class FinSightAgentOrchestrator:
         self.sql_engine = sql_engine or TextToSQLEngine(llm_client=self.llm, settings=self.settings)
         self.session_store = session_store or SessionAndCacheStore(self.settings)
         self.memory_store = memory_store or LongTermMemoryStore(settings=self.settings)
-        self.graph = self._compile_graph()
+        self.graph = self._compile_graph(include_synthesizer=True)
+        self.research_graph = self._compile_graph(include_synthesizer=False)
 
-    def _compile_graph(self):
+    def _compile_graph(self, include_synthesizer: bool = True):
         builder: StateGraph = StateGraph(AgentState)
 
         builder.add_node("memory_recall", self._node_memory_recall)
@@ -124,7 +125,10 @@ class FinSightAgentOrchestrator:
         builder.add_node("rag_researcher", self._node_rag_researcher)
         builder.add_node("parallel_research", self._node_parallel_research)
         builder.add_node("evidence_verifier", self._node_evidence_verifier)
-        builder.add_node("synthesizer", self._node_synthesizer)
+        if include_synthesizer:
+            builder.add_node("synthesizer", self._node_synthesizer)
+
+        terminal_node: Any = "synthesizer" if include_synthesizer else END
 
         builder.add_edge(START, "memory_recall")
         builder.add_edge("memory_recall", "planner")
@@ -135,7 +139,7 @@ class FinSightAgentOrchestrator:
                 "sql_researcher": "sql_researcher",
                 "rag_researcher": "rag_researcher",
                 "parallel_research": "parallel_research",
-                "synthesizer": "synthesizer",
+                "synthesizer": terminal_node,
             },
         )
         builder.add_conditional_edges(
@@ -143,13 +147,14 @@ class FinSightAgentOrchestrator:
             self._route_after_sql,
             {
                 "rag_researcher": "rag_researcher",
-                "synthesizer": "synthesizer",
+                "synthesizer": terminal_node,
             },
         )
-        builder.add_edge("rag_researcher", "synthesizer")
+        builder.add_edge("rag_researcher", terminal_node)
         builder.add_edge("parallel_research", "evidence_verifier")
-        builder.add_edge("evidence_verifier", "synthesizer")
-        builder.add_edge("synthesizer", END)
+        builder.add_edge("evidence_verifier", terminal_node)
+        if include_synthesizer:
+            builder.add_edge("synthesizer", END)
         return builder.compile()
 
     # ---------------------- Graph Nodes ----------------------
@@ -541,18 +546,7 @@ class FinSightAgentOrchestrator:
         citations = self._build_citations(sql_res, rag_hits)
 
         if plan.intent == "out_of_scope":
-            is_sec_block = "高危写操作" in plan.rationale or "只读" in plan.rationale
-            if is_sec_block:
-                answer = (
-                    "**[只读安全护栏拦截]** 拒绝执行任何数据修改、删除或 DDL/DML 写操作。"
-                    "FinSight-Agent 仅允许对授权财报表执行只读 `SELECT` 查询，保障财务库完整性与安全边界。"
-                )
-            else:
-                answer = (
-                    "**[防幻觉边界拒答]** 未在当前覆盖库中检索到该目标主体或问题超出 A 股财报投研范围，系统拒绝编造数据。\n\n"
-                    "当前覆盖 **贵州茅台（600519）、宁德时代（300750）、比亚迪（002594）、美的集团（000333）、"
-                    "科大讯飞（002230）、恒瑞医药（600276）** 六家龙头企业的 2022–2025 年审计财务数据与 2024–2025 年官方年度报告摘要。"
-                )
+            answer = self._out_of_scope_answer(plan)
             ttft = round((time.perf_counter() - t0) * 1000, 2)
             traces.append(NodeTrace(node="synthesizer", status="ok", latency_ms=ttft, detail="out_of_scope_guardrail"))
             return {"answer": answer, "citations": citations, "traces": traces, "ttft_ms": ttft}
@@ -634,14 +628,27 @@ class FinSightAgentOrchestrator:
             lines.append("| " + " | ".join(vals) + " |")
         return "\n".join(lines)
 
-    def _synthesize_with_llm(
+    @staticmethod
+    def _out_of_scope_answer(plan: ResearchPlan) -> str:
+        is_sec_block = "高危写操作" in plan.rationale or "只读" in plan.rationale
+        if is_sec_block:
+            return (
+                "**[只读安全护栏拦截]** 拒绝执行任何数据修改、删除或 DDL/DML 写操作。"
+                "FinSight-Agent 仅允许对授权财报表执行只读 `SELECT` 查询，保障财务库完整性与安全边界。"
+            )
+        return (
+            "**[防幻觉边界拒答]** 未在当前覆盖库中检索到该目标主体或问题超出 A 股财报投研范围，系统拒绝编造数据。\n\n"
+            "当前覆盖 **贵州茅台（600519）、宁德时代（300750）、比亚迪（002594）、美的集团（000333）、"
+            "科大讯飞（002230）、恒瑞医药（600276）** 六家龙头企业的 2022–2025 年审计财务数据与 2024–2025 年官方年度报告摘要。"
+        )
+
+    def _build_synthesis_messages(
         self,
         query: str,
-        plan: ResearchPlan,
         sql_res: SqlExecutionResult | None,
         rag_hits: list[RetrievedChunk],
         memories: list[MemoryFact],
-    ) -> tuple[str, int, int, float]:
+    ) -> list[dict[str, str]]:
         sql_block = (
             f"SQL 语句：`{sql_res.sql}`\n查询结果：\n{self._format_sql_markdown(sql_res)}"
             if (sql_res and sql_res.success and sql_res.rows)
@@ -654,7 +661,7 @@ class FinSightAgentOrchestrator:
         )
         mem_block = "\n".join(f"- {m.content}" for m in memories) if memories else "无"
 
-        messages = [
+        return [
             {
                 "role": "system",
                 "content": (
@@ -675,6 +682,16 @@ class FinSightAgentOrchestrator:
                 ),
             },
         ]
+
+    def _synthesize_with_llm(
+        self,
+        query: str,
+        plan: ResearchPlan,
+        sql_res: SqlExecutionResult | None,
+        rag_hits: list[RetrievedChunk],
+        memories: list[MemoryFact],
+    ) -> tuple[str, int, int, float]:
+        messages = self._build_synthesis_messages(query, sql_res, rag_hits, memories)
         t0 = time.perf_counter()
         res = self.llm.chat(messages, temperature=0.1, max_tokens=1600)
         ttft = round((time.perf_counter() - t0) * 1000, 2)
@@ -880,3 +897,158 @@ class FinSightAgentOrchestrator:
         if req.use_cache:
             self.session_store.set_cached_response(req.query, req.mode, req.user_id, llm_mode, resp.model_dump())
         return resp
+
+    def stream_events(self, req: ChatRequest) -> Iterator[tuple[str, Any]]:
+        """True end-to-end streaming: emits LangGraph node updates live and streams LLM tokens via stream_chat."""
+        t0 = time.perf_counter()
+        llm_mode: Literal["live_llm", "grounded_local"] = "live_llm" if self.llm.is_live else "grounded_local"
+
+        if req.use_cache:
+            cached = self.session_store.get_cached_response(req.query, req.mode, req.user_id, llm_mode)
+            if cached is not None:
+                resp = ChatResponse(**cached)
+                if resp.plan is not None:
+                    yield ("plan", resp.plan.model_dump())
+                for trace in resp.traces:
+                    yield ("trace", trace.model_dump())
+                if resp.sql_result is not None:
+                    yield ("sql", resp.sql_result.model_dump())
+                if resp.citations:
+                    yield ("citations", [c.model_dump() for c in resp.citations])
+                ttft_ms = round((time.perf_counter() - t0) * 1000, 2)
+                yield ("token", {"delta": resp.answer})
+                yield (
+                    "done",
+                    {
+                        "intent": resp.intent,
+                        "cache_hit": True,
+                        "llm_mode": resp.llm_mode,
+                        "steps_used": resp.steps_used,
+                        "ttft_ms": ttft_ms,
+                        "total_latency_ms": round((time.perf_counter() - t0) * 1000, 2),
+                        "total_prompt_tokens": resp.total_prompt_tokens,
+                        "total_completion_tokens": resp.total_completion_tokens,
+                        "recalled_memories": [m.model_dump() for m in resp.recalled_memories],
+                    },
+                )
+                return
+
+        state: AgentState = {
+            "query": req.query,
+            "user_id": req.user_id,
+            "session_id": req.session_id,
+            "mode": req.mode,
+        }
+        emitted_traces = 0
+
+        # 1. Stream LangGraph research nodes incrementally as each completes
+        for update in self.research_graph.stream(state, stream_mode="updates"):
+            for _node_name, patch in update.items():
+                if not isinstance(patch, dict):
+                    continue
+                state.update(patch)
+                if "plan" in patch and patch["plan"] is not None:
+                    yield ("plan", patch["plan"].model_dump())
+                traces_now = state.get("traces", [])
+                while emitted_traces < len(traces_now):
+                    yield ("trace", traces_now[emitted_traces].model_dump())
+                    emitted_traces += 1
+                if "sql_result" in patch and patch["sql_result"] is not None:
+                    yield ("sql", patch["sql_result"].model_dump())
+
+        plan: ResearchPlan = state["plan"]
+        sql_res = state.get("sql_result")
+        rag_hits = state.get("rag_hits") or []
+        memories = state.get("recalled_memories") or []
+        citations = self._build_citations(sql_res, rag_hits)
+        if citations:
+            yield ("citations", [c.model_dump() for c in citations])
+
+        # 2. Stream final synthesis tokens incrementally (real LLM SSE when live, section stream offline)
+        t_syn = time.perf_counter()
+        first_token_ms: float | None = None
+        chunks: list[str] = []
+        syn_detail = "grounded_local_streamed"
+
+        if plan.intent == "out_of_scope":
+            answer = self._out_of_scope_answer(plan)
+            first_token_ms = round((time.perf_counter() - t0) * 1000, 2)
+            chunks.append(answer)
+            yield ("token", {"delta": answer})
+            syn_detail = "out_of_scope_guardrail"
+        elif self.llm.is_live:
+            messages = self._build_synthesis_messages(req.query, sql_res, rag_hits, memories)
+            syn_detail = "live_llm_streamed"
+            try:
+                for delta in self.llm.stream_chat(messages, temperature=0.1, max_tokens=1600):
+                    if not delta:
+                        continue
+                    if first_token_ms is None:
+                        first_token_ms = round((time.perf_counter() - t0) * 1000, 2)
+                    chunks.append(delta)
+                    yield ("token", {"delta": delta})
+            except Exception:
+                if not chunks:
+                    fallback = self._synthesize_grounded_local(req.query, plan, sql_res, rag_hits, memories)
+                    first_token_ms = round((time.perf_counter() - t0) * 1000, 2)
+                    chunks.append(fallback)
+                    yield ("token", {"delta": fallback})
+                    syn_detail = "live_llm_stream_fallback"
+        else:
+            local_answer = self._synthesize_grounded_local(req.query, plan, sql_res, rag_hits, memories)
+            paragraphs = local_answer.split("\n\n")
+            for idx, para in enumerate(paragraphs):
+                piece = para if idx == 0 else f"\n\n{para}"
+                if first_token_ms is None:
+                    first_token_ms = round((time.perf_counter() - t0) * 1000, 2)
+                chunks.append(piece)
+                yield ("token", {"delta": piece})
+
+        full_answer = "".join(chunks).strip()
+        syn_trace = NodeTrace(
+            node="synthesizer",
+            status="ok",
+            latency_ms=round((time.perf_counter() - t_syn) * 1000, 2),
+            detail=syn_detail,
+        )
+        all_traces = list(state.get("traces", [])) + [syn_trace]
+        yield ("trace", syn_trace.model_dump())
+
+        steps_used = state.get("steps_used", 0) + (0 if plan.intent == "out_of_scope" else 1)
+        total_ms = round((time.perf_counter() - t0) * 1000, 2)
+        ttft_ms = first_token_ms if first_token_ms is not None else total_ms
+
+        resp = ChatResponse(
+            answer=full_answer,
+            intent=plan.intent,
+            plan=plan,
+            sql_result=sql_res,
+            citations=citations,
+            recalled_memories=memories,
+            traces=all_traces,
+            total_latency_ms=total_ms,
+            ttft_ms=ttft_ms,
+            total_prompt_tokens=state.get("total_prompt_tokens", 0),
+            total_completion_tokens=state.get("total_completion_tokens", 0),
+            cache_hit=False,
+            llm_mode=state.get("llm_mode", llm_mode),
+            steps_used=steps_used,
+        )
+        self.session_store.append_turn(req.session_id, req.query, resp.answer)
+        if req.use_cache:
+            self.session_store.set_cached_response(req.query, req.mode, req.user_id, llm_mode, resp.model_dump())
+
+        yield (
+            "done",
+            {
+                "intent": resp.intent,
+                "cache_hit": False,
+                "llm_mode": resp.llm_mode,
+                "steps_used": resp.steps_used,
+                "ttft_ms": resp.ttft_ms,
+                "total_latency_ms": resp.total_latency_ms,
+                "total_prompt_tokens": resp.total_prompt_tokens,
+                "total_completion_tokens": resp.total_completion_tokens,
+                "recalled_memories": [m.model_dump() for m in resp.recalled_memories],
+            },
+        )

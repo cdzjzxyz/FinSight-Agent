@@ -1602,9 +1602,7 @@ async function loadEvalData() {
   ]);
   state.evalSummary = await sumR.json();
   state.evalDataset = (await dsR.json()).items || [];
-  if (state.evalSummary?.summary?.length) {
-    state.evalBadCaseRound = state.evalSummary.summary[0].round;
-  }
+  state.evalBadCaseRound = "";
   populateEvalCategoryFilter();
   renderEvalView();
   renderEvalDatasetTable();
@@ -1650,7 +1648,7 @@ function pollEvalJob(jobId) {
         _evalPollTimer = null;
         if (job.report && job.report.summary) {
           state.evalSummary = job.report;
-          state.evalBadCaseRound = job.report.summary[0].round;
+          state.evalBadCaseRound = "";
           renderEvalView();
           renderEvalDatasetTable();
         } else {
@@ -1764,66 +1762,107 @@ function renderEvalView() {
   renderEvalBadCases();
 }
 
-function setEvalBadCaseRound(rd) {
-  state.evalBadCaseRound = rd;
-  renderEvalBadCases();
+const EVAL_ATTRIBUTION_LABELS = {
+  rag_cannot_aggregate_or_missing_year: "纯向量无法聚合/漏年份",
+  naive_chunking_table_broken_or_vector_miss: "朴素切片破坏表格/漏召回",
+  no_sql_engine_for_exact_metric_or_aggregation: "缺少 SQL 引擎，无法精确聚合",
+  rag_retrieval_or_ranking_miss: "年报检索或重排漏命中",
+  missing_or_wrong_citation: "缺失或页码溯源错误",
+};
+
+function _formatEvalAttribution(attr) {
+  const s = String(attr || "");
+  if (!s) return "";
+  if (EVAL_ATTRIBUTION_LABELS[s]) return EVAL_ATTRIBUTION_LABELS[s];
+  if (s.startsWith("dual_engine_miss:missing=")) {
+    return `缺失：${s.slice("dual_engine_miss:missing=".length)}`;
+  }
+  return s;
+}
+
+function setEvalStatusFilter(roundKey) {
+  state.evalBadCaseRound = roundKey;
+  resetPager("eval");
+  renderEvalDatasetTable();
+}
+
+function renderEvalStatusTabs() {
+  const tabsEl = document.getElementById("evalStatusTabs");
+  const rep = state.evalSummary;
+  if (!tabsEl || !rep) return;
+  const rounds = rep.summary || [];
+  const total = state.evalDataset.length;
+  const items = [
+    `<button type="button" class="mini-tab ${!state.evalBadCaseRound ? "active" : ""}" onclick="setEvalStatusFilter('')">全部 (${total})</button>`,
+  ];
+  rounds.forEach((rd, idx) => {
+    const cnt = rep.details?.[rd.round]?.bad_case_count ?? 0;
+    items.push(
+      `<button type="button" class="mini-tab ${state.evalBadCaseRound === rd.round ? "active" : ""}" onclick="setEvalStatusFilter('${escHtml(rd.round)}')">R${idx + 1} 失分 (${cnt})</button>`
+    );
+  });
+  tabsEl.innerHTML = items.join("");
 }
 
 function renderEvalBadCases() {
-  const rep = state.evalSummary;
-  const tabsEl = document.getElementById("evalRoundTabs");
-  const wrap = document.getElementById("evalBadCasesWrap");
-  if (!rep || !tabsEl || !wrap) return;
-  const rounds = rep.summary || [];
-  tabsEl.innerHTML = rounds.map((rd, idx) => {
-    const cnt = rep.details?.[rd.round]?.bad_case_count ?? 0;
-    return `<button class="mini-tab ${rd.round === state.evalBadCaseRound ? "active" : ""}" onclick="setEvalBadCaseRound('${escHtml(rd.round)}')">R${idx + 1} (${cnt} 题失分)</button>`;
-  }).join("");
-
-  const cases = rep.details?.[state.evalBadCaseRound]?.bad_cases || [];
-  if (!cases.length) {
-    wrap.innerHTML = `<div class="badcase-item" style="grid-column:1 / -1;"><div class="badcase-id val-up">ZERO BAD CASES</div><div class="badcase-p">当前轮次在全部 ${rep.dataset_size || 60} 道考题中实现 100% 通过。</div></div>`;
-    return;
-  }
-  wrap.innerHTML = cases.slice(0, 12).map(bc => `
-    <div class="badcase-item">
-      <div class="badcase-id">${escHtml(bc.id || "")} · ${escHtml(bc.category || "")}</div>
-      <div class="badcase-h">${escHtml(bc.query || "")}</div>
-      <div class="badcase-p">期望锚点：<code>${escHtml((bc.missing_facts || bc.expected_facts || []).slice(0, 4).join(" / ") || "见考题")}</code>${bc.error ? ` · 错误：${escHtml(bc.error)}` : ""}</div>
-    </div>`).join("");
+  renderEvalStatusTabs();
 }
 
 function renderEvalDatasetTable() {
+  renderEvalStatusTabs();
   const wrap = document.getElementById("evalDatasetTableWrap");
   if (!wrap) return;
   const cat = document.getElementById("evalCatFilter")?.value || "";
   const kw = (document.getElementById("evalSearchInput")?.value || "").trim().toLowerCase();
   const rounds = state.evalSummary?.summary || [];
-  const badSets = rounds.map(rd => new Set((state.evalSummary?.details?.[rd.round]?.bad_cases || []).map(b => b.id)));
+  const badMaps = rounds.map(rd => {
+    const m = new Map();
+    (state.evalSummary?.details?.[rd.round]?.bad_cases || []).forEach(b => m.set(b.id, b));
+    return m;
+  });
+  const activeRoundIdx = state.evalBadCaseRound
+    ? rounds.findIndex(rd => rd.round === state.evalBadCaseRound)
+    : -1;
 
   const rows = state.evalDataset.filter(item => {
     if (cat && item.category !== cat) return false;
+    if (activeRoundIdx >= 0 && !badMaps[activeRoundIdx].has(item.id)) return false;
     if (kw && !String(item.query || "").toLowerCase().includes(kw) && !String(item.id || "").toLowerCase().includes(kw)) return false;
     return true;
   });
 
+  if (!rows.length) {
+    wrap.innerHTML = `<div style="padding:18px;color:var(--text-muted);font-size:12.5px;text-align:center;">${activeRoundIdx >= 0 ? "当前轮次无失分题（100% 通过）" : "无匹配考题"}</div>`;
+    renderPager("eval", "evalPager", { total: 0 });
+    return;
+  }
+
   const pg = paginateRows("eval", rows);
   const trs = pg.slice.map(item => {
     const badges = rounds.map((_, idx) => {
-      const ok = !badSets[idx].has(item.id);
+      const ok = !badMaps[idx].has(item.id);
       return `<span class="rd-badge ${ok ? "ok" : "fail"}" title="Round ${idx + 1}: ${ok ? "通过" : "失分"}">${ok ? "✓" : "✗"}</span>`;
     }).join(" ");
+    // Show root-cause attribution from active filter round, or the latest round where it failed
+    let bc = activeRoundIdx >= 0 ? badMaps[activeRoundIdx].get(item.id) : null;
+    if (!bc) {
+      for (let idx = rounds.length - 1; idx >= 0; idx--) {
+        if (badMaps[idx].has(item.id)) { bc = badMaps[idx].get(item.id); break; }
+      }
+    }
+    const attrText = bc ? _formatEvalAttribution(bc.attribution) : "全部轮次通过";
+    const attrStyle = bc ? "color:var(--semantic-down);" : "color:var(--semantic-up);";
     return `
       <tr>
         <td class="mono" style="color:var(--text-primary);font-weight:600;">${escHtml(item.id)}</td>
-        <td class="mono" style="color:var(--text-muted);font-size:11.5px;">${escHtml(item.category)}</td>
         <td style="white-space:nowrap;">${badges}</td>
-        <td style="white-space:normal;min-width:300px;color:var(--text-prose);">${escHtml(item.query)}</td>
+        <td style="white-space:normal;min-width:260px;color:var(--text-prose);">${escHtml(item.query)}</td>
+        <td style="white-space:normal;min-width:150px;font-size:12px;${attrStyle}">${escHtml(attrText)}</td>
         <td style="white-space:normal;font-size:12px;color:var(--text-muted);">${escHtml((item.expected_facts || []).map(g => g[0]).join(" / "))}</td>
         <td><button class="ghost-btn" onclick='askPreset(${JSON.stringify(item.query)})'>实测 →</button></td>
       </tr>`;
   }).join("");
-  wrap.innerHTML = `<table class="fin-table"><thead><tr><th>ID</th><th>分类</th><th>R1 / R2 / R3</th><th>考题内容</th><th>核验锚点</th><th>操作</th></tr></thead><tbody>${trs}</tbody></table>`;
+  wrap.innerHTML = `<table class="fin-table"><thead><tr><th>ID</th><th>R1 / R2 / R3</th><th>考题内容</th><th>失分归因</th><th>核验锚点</th><th>操作</th></tr></thead><tbody>${trs}</tbody></table>`;
   renderPager("eval", "evalPager", pg, [10, 20, 60]);
 }
 

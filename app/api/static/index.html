@@ -4,7 +4,7 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>FinSight · A股财报智能投研终端</title>
-<link rel="stylesheet" href="/static/app.css?v=14" />
+<link rel="stylesheet" href="/static/app.css?v=15" />
 </head>
 <body>
 <div class="app-shell">
@@ -572,8 +572,8 @@
           <div class="panel">
             <div class="panel-head">
               <div>
-                <div class="panel-title">评测集三轮迭代对比（ECharts 5 交互图表）</div>
-                <div class="panel-desc" id="evalMetaLine">正在读取 latest_benchmark.json…</div>
+                <div class="panel-title">评测集三轮迭代对比</div>
+                <div class="panel-desc" id="evalMetaLine">正在读取最新基准报告…</div>
               </div>
               <div class="legend-strip" id="evalLegendStrip"></div>
             </div>
@@ -583,21 +583,11 @@
           <div class="panel">
             <div class="panel-head">
               <div>
-                <div class="panel-title">真实失分题归因（动态读取 Benchmark Bad Cases）</div>
-                <div class="panel-desc">切换轮次查看每道真实失分题与核验差异，零静态硬编码</div>
-              </div>
-              <div class="mini-tabs" id="evalRoundTabs"></div>
-            </div>
-            <div id="evalBadCasesWrap" class="badcase-list"></div>
-          </div>
-
-          <div class="panel">
-            <div class="panel-head">
-              <div>
                 <div class="panel-title" id="evalDatasetTitle">评测考题明细</div>
-                <div class="panel-desc">展示各轮次真实通过/失分标记，点击右侧跳转「智能投研」现场实测</div>
+                <div class="panel-desc">按轮次筛选失分题并查看归因，点击右侧直接跳转「智能投研」现场实测</div>
               </div>
               <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                <div class="mini-tabs" id="evalStatusTabs"></div>
                 <input id="evalSearchInput" class="field-input compact" placeholder="搜索考题 / 锚点…" oninput="resetPager('eval');renderEvalDatasetTable()" />
                 <select id="evalCatFilter" class="select-dark" onchange="resetPager('eval');renderEvalDatasetTable()">
                   <option value="">全部分类</option>
@@ -756,6 +746,6 @@
 </div>
 
 <script src="/static/vendor/echarts.min.js"></script>
-<script src="/static/app.js?v=14"></script>
+<script src="/static/app.js?v=15"></script>
 </body>
 </html>

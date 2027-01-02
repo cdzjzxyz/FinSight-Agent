@@ -753,6 +753,16 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   padding: 0;
 }
 .cite-keep { white-space: nowrap; }
+.ticker-pill.ticker-add {
+  border-style: dashed;
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+  background: rgba(255, 255, 255, 0.03);
+}
+.ticker-pill.ticker-add:hover {
+  background: var(--bg-elevated);
+  border-color: var(--text-primary);
+}
 .prose strong { color: var(--text-primary); font-weight: 600; }
 .prose code {
   font-family: var(--font-mono);

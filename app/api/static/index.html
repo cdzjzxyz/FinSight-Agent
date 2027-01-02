@@ -4,7 +4,7 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>FinSight · A股财报智能投研终端</title>
-<link rel="stylesheet" href="/static/app.css?v=2" />
+<link rel="stylesheet" href="/static/app.css?v=3" />
 </head>
 <body>
 <div class="app-shell">
@@ -137,16 +137,11 @@
                 LangGraph · Read-Only SQL · Official CNINFO RAG
               </div>
               <h1 class="hero-title">洞察每一份 A 股财报的真实数据</h1>
-              <p class="hero-sub">覆盖 6 家 A 股龙头 2022–2025 审计财务库与 12 份巨潮官方年报摘要。精准指标自动查库，年报原文点击即看原版 PDF 页。</p>
+              <p class="hero-sub" id="heroSub">正在加载已入库 A 股标的、审计财年与巨潮官方年报摘要…</p>
             </div>
 
-            <div class="ticker-row">
-              <button class="ticker-pill" onclick="askPreset('贵州茅台 2022 年到 2025 年的营业总收入、归母净利润和销售毛利率趋势如何？')"><code>600519</code> 贵州茅台</button>
-              <button class="ticker-pill" onclick="askPreset('宁德时代 2025 年利润分配与现金分红预案是什么？请附年报页码')"><code>300750</code> 宁德时代</button>
-              <button class="ticker-pill" onclick="askPreset('比亚迪 2022 年到 2025 年的研发费用和归母净利润变化趋势是多少？')"><code>002594</code> 比亚迪</button>
-              <button class="ticker-pill" onclick="askPreset('美的集团 2025 年报披露的第一大股东持股比例和利润分配方案是什么？')"><code>000333</code> 美的集团</button>
-              <button class="ticker-pill" onclick="askPreset('结合近四年营收、净利润变化和年报主营业务，分析科大讯飞的业绩与星火大模型进展')"><code>002230</code> 科大讯飞</button>
-              <button class="ticker-pill" onclick="askPreset('恒瑞医药 2025 年的销售毛利率、研发费用率及审计机构是什么？')"><code>600276</code> 恒瑞医药</button>
+            <div class="ticker-row" id="heroTickerRow">
+              <button class="ticker-pill ticker-add" onclick="openIngestModal()">+ 新增公司 / 更新年份</button>
             </div>
 
             <div class="suggest-list">
@@ -248,6 +243,7 @@
                 <select id="tblCompFilter" class="select-dark" onchange="renderFinancialTable()">
                   <option value="">全部公司</option>
                 </select>
+                <button class="ghost-btn" style="height:32px;" onclick="openIngestModal()">+ 新增 / 更新</button>
                 <button class="ghost-btn" style="height:32px;" onclick="exportFinancialCsv()">导出 CSV</button>
               </div>
             </div>
@@ -457,15 +453,19 @@ ORDER BY net_profit_yi DESC</textarea>
 <!-- On-Demand Company Ingest Modal -->
 <div class="modal" id="ingestModal">
   <div style="display:flex;justify-content:space-between;align-items:center;">
-    <div style="font-size:15px;font-weight:600;">动态接入 A 股标的</div>
+    <div style="font-size:15px;font-weight:600;">新增 A 股标的 / 补充新财年</div>
     <button class="mem-del" onclick="closeOverlays()" aria-label="关闭">✕</button>
   </div>
   <div style="font-size:12.5px;color:var(--text-secondary);line-height:1.55;">
-    输入 6 位 A 股代码后异步拉取巨潮年报摘要 PDF 与 AkShare 审计财报，完成后自动重建混合检索索引（约 20–60 秒，不阻塞对话）。
+    输入任意 6 位 A 股代码（新增新公司，或填已有公司代码来更新最新财年），后台异步拉取巨潮年报摘要 PDF 与 AkShare 审计财报并自动重建索引（约 20–60 秒，不阻塞对话）。
   </div>
   <div>
     <label class="field-label">股票代码（6 位数字）</label>
-    <input id="ingestStockCode" class="field-input mono" maxlength="6" placeholder="例如 601318（中国平安）或 000858（五粮液）" />
+    <input id="ingestStockCode" class="field-input mono" maxlength="6" placeholder="例如 601318（中国平安）、000858（五粮液）或已有代码" />
+  </div>
+  <div>
+    <label class="field-label">目标财年（可选，多个年份用英文逗号分隔）</label>
+    <input id="ingestYears" class="field-input mono" placeholder="留空自动拉取近两年，例如 2025,2026" />
   </div>
   <div id="ingestStatusBox" style="font-size:12px;color:var(--text-secondary);line-height:1.5;"></div>
   <div style="height:4px;background:var(--border-subtle);border-radius:99px;overflow:hidden;display:none;" id="ingestProgressWrap">
@@ -505,6 +505,6 @@ ORDER BY net_profit_yi DESC</textarea>
   </div>
 </div>
 
-<script src="/static/app.js?v=2"></script>
+<script src="/static/app.js?v=3"></script>
 </body>
 </html>

@@ -121,14 +121,25 @@ def health() -> dict[str, Any]:
     settings = get_settings()
     orch = get_orchestrator()
     db_check = orch.sql_engine.executor.execute_readonly(
-        "SELECT COUNT(*) AS cnt FROM financial_annual_metrics LIMIT 1"
+        "SELECT COUNT(*) AS cnt, MIN(fiscal_year) AS min_year, MAX(fiscal_year) AS max_year "
+        "FROM financial_annual_metrics LIMIT 1"
     )
+    comp_check = orch.sql_engine.executor.execute_readonly(
+        "SELECT COUNT(*) AS cnt FROM companies LIMIT 1"
+    )
+    pdf_dir = Path(settings.pdf_dir)
+    pdf_count = len(list(pdf_dir.glob("*.pdf"))) if pdf_dir.exists() else 0
+    row = db_check.rows[0] if db_check.success and db_check.rows else {}
     return {
         "status": "ok" if db_check.success else "degraded",
         "llm_mode": "live_llm" if orch.llm.is_live else "grounded_local",
         "llm_model": settings.llm_model if orch.llm.is_live else "grounded-local-engine",
         "database_dialect": orch.sql_engine.executor.engine.dialect.name,
-        "financial_rows": db_check.rows[0]["cnt"] if db_check.success and db_check.rows else 0,
+        "company_count": comp_check.rows[0]["cnt"] if comp_check.success and comp_check.rows else 0,
+        "financial_rows": row.get("cnt", 0),
+        "min_year": row.get("min_year"),
+        "max_year": row.get("max_year"),
+        "pdf_count": pdf_count,
         "rag_chunks_v2": len(orch.retriever._v2_chunks),
         "embedding_backend": orch.retriever.embedder_v2.backend_name,
         "session_cache_backend": orch.session_store.backend,

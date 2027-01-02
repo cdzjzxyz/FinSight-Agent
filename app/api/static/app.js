@@ -100,6 +100,7 @@ function openIngestModal() {
 
 async function submitCompanyIngest() {
   const code = (document.getElementById("ingestStockCode").value || "").trim();
+  const yearsRaw = (document.getElementById("ingestYears")?.value || "").trim();
   const statusBox = document.getElementById("ingestStatusBox");
   const barWrap = document.getElementById("ingestProgressWrap");
   const bar = document.getElementById("ingestProgressBar");
@@ -109,6 +110,20 @@ async function submitCompanyIngest() {
     statusBox.style.color = "#f87171";
     statusBox.textContent = "请输入 6 位数字 A 股代码（例如 601318）。";
     return;
+  }
+
+  const reqPayload = { stock_code: code };
+  if (yearsRaw) {
+    const parsedYears = yearsRaw
+      .split(/[,，\s]+/)
+      .map(s => Number(s.trim()))
+      .filter(y => Number.isInteger(y) && y >= 2015 && y <= 2099);
+    if (!parsedYears.length) {
+      statusBox.style.color = "#f87171";
+      statusBox.textContent = "财年格式无效，请填写 4 位年份（例如 2025,2026）或留空自动拉取近两年。";
+      return;
+    }
+    reqPayload.years = [...new Set(parsedYears)].sort((a, b) => a - b);
   }
 
   btn.disabled = true;
@@ -121,7 +136,7 @@ async function submitCompanyIngest() {
     const res = await fetch("/api/companies/ingest", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ stock_code: code }),
+      body: JSON.stringify(reqPayload),
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.detail || "提交失败");
@@ -139,6 +154,7 @@ async function submitCompanyIngest() {
         state.metrics = [];
         state.pdfs = [];
         if (typeof loadHealth === "function") loadHealth();
+        if (typeof loadHeroScope === "function") loadHeroScope();
         if (document.getElementById("view-analytics").classList.contains("active")) loadAnalyticsData();
         if (document.getElementById("view-pdflab").classList.contains("active")) loadPdfList();
       } else if (job.status === "failed") {
@@ -198,9 +214,36 @@ async function loadHealth() {
     document.getElementById("spRag").textContent = `${d.rag_chunks_v2} 块`;
     document.getElementById("spCache").textContent = d.session_cache_backend === "redis" ? "Redis" : "内存 LRU";
     document.getElementById("spModel").textContent = isLive ? d.llm_model : "本地证据引擎";
+
+    const heroSub = document.getElementById("heroSub");
+    if (heroSub && d.company_count) {
+      const yrSpan = d.min_year && d.max_year ? `${d.min_year}–${d.max_year}` : "历年";
+      heroSub.textContent = `当前已接入 ${d.company_count} 家 A 股标的（${yrSpan} 审计财务库）与 ${d.pdf_count || 0} 份巨潮官方年报摘要，支持随时新增任意 A 股公司或补充新财年。`;
+    }
   } catch (e) {
     document.getElementById("sysStatusText").textContent = "服务离线";
   }
+}
+
+async function loadHeroScope() {
+  const row = document.getElementById("heroTickerRow");
+  if (!row) return;
+  try {
+    const r = await fetch("/api/companies");
+    const d = await r.json();
+    const companies = d.companies || [];
+    const metrics = d.metrics || [];
+    const years = [...new Set(metrics.map(m => Number(m.fiscal_year)).filter(Boolean))].sort((a, b) => a - b);
+    const minYr = years[0] || 2022;
+    const maxYr = years[years.length - 1] || new Date().getFullYear() - 1;
+
+    const pills = companies.map(c => {
+      const q = `${c.company_name} ${minYr} 年到 ${maxYr} 年的营业总收入、归母净利润和销售毛利率趋势如何？`;
+      return `<button class="ticker-pill" onclick="askPreset(${JSON.stringify(q).replace(/"/g, "&quot;")})"><code>${escHtml(c.stock_code)}</code> ${escHtml(c.company_name)}</button>`;
+    });
+    pills.push(`<button class="ticker-pill ticker-add" onclick="openIngestModal()" title="新增任意 A 股公司或补充新财年报告">+ 新增公司 / 更新年份</button>`);
+    row.innerHTML = pills.join("");
+  } catch (_) {}
 }
 
 function formatTraceStep(payload) {
@@ -1080,4 +1123,5 @@ function renderEvalDatasetTable() {
 
 // ==================== BOOTSTRAP ====================
 loadHealth();
+loadHeroScope();
 refreshMemory();

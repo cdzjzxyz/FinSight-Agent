@@ -18,6 +18,7 @@ from __future__ import annotations
 import asyncio
 from datetime import datetime
 import json
+import threading
 import time
 from functools import lru_cache
 from pathlib import Path
@@ -57,17 +58,36 @@ LATEST_BENCHMARK = BASE_DIR / "eval" / "results" / "latest_benchmark.json"
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 
-@lru_cache(maxsize=1)
+_ORCH_LOCK = threading.Lock()
+_ORCH_INSTANCE: FinSightAgentOrchestrator | None = None
+
+
 def get_orchestrator() -> FinSightAgentOrchestrator:
-    orch = FinSightAgentOrchestrator()
-    orch.retriever.ensure_ready()
-    comp_res = orch.sql_engine.executor.execute_readonly(
-        "SELECT stock_code, company_name FROM companies LIMIT 200"
-    )
-    if comp_res.success:
-        for row in comp_res.rows:
-            register_dynamic_company(str(row.get("stock_code", "")), str(row.get("company_name", "")))
-    return orch
+    global _ORCH_INSTANCE
+    if _ORCH_INSTANCE is not None:
+        return _ORCH_INSTANCE
+    with _ORCH_LOCK:
+        if _ORCH_INSTANCE is not None:
+            return _ORCH_INSTANCE
+        orch = FinSightAgentOrchestrator()
+        orch.retriever.ensure_ready()
+        comp_res = orch.sql_engine.executor.execute_readonly(
+            "SELECT stock_code, company_name FROM companies LIMIT 200"
+        )
+        if comp_res.success:
+            for row in comp_res.rows:
+                register_dynamic_company(str(row.get("stock_code", "")), str(row.get("company_name", "")))
+        _ORCH_INSTANCE = orch
+        return _ORCH_INSTANCE
+
+
+def _clear_orchestrator_cache() -> None:
+    global _ORCH_INSTANCE
+    with _ORCH_LOCK:
+        _ORCH_INSTANCE = None
+
+
+get_orchestrator.cache_clear = _clear_orchestrator_cache  # type: ignore[attr-defined]
 
 
 @lru_cache(maxsize=1)
@@ -203,6 +223,27 @@ def get_ingest_job(job_id: str) -> dict[str, Any]:
     if job is None:
         raise HTTPException(status_code=404, detail="Ingest job not found")
     return job.to_dict()
+
+
+@app.get("/api/market/search")
+def search_a_share_stocks(q: str = Query(..., min_length=1, max_length=32), limit: int = Query(8, ge=1, le=20)) -> dict[str, Any]:
+    """Instant autocomplete search across all 6,000+ A-share stocks by code or Chinese short name."""
+    orch = get_orchestrator()
+    items = orch.market_client.search_stocks(q, limit=limit)
+    return {"query": q, "items": items}
+
+
+@app.get("/api/market/quotes")
+def batch_live_quotes(codes: str = Query(default="")) -> dict[str, Any]:
+    """Fetch batch live quotes for specified stock codes, or all covered DB companies when omitted."""
+    orch = get_orchestrator()
+    if codes.strip():
+        code_list = [c.strip() for c in codes.split(",") if c.strip()]
+    else:
+        comp_rows, _ = orch.sql_engine.get_covered_metadata()
+        code_list = [str(r["stock_code"]) for r in comp_rows if r.get("stock_code")]
+    quotes = orch.market_client.fetch_batch_quotes(code_list)
+    return {"quotes": quotes}
 
 
 @app.get("/api/market/snapshot/{stock_code}")

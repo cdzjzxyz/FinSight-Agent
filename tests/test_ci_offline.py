@@ -408,4 +408,18 @@ def test_ingest_manager_uses_settings_database_url_and_live_market_dual_track(tm
     assert "隆基绿能" in resp.answer and "10.05" in resp.answer and "825.82" in resp.answer
     assert any(c.source_type == "live_market" for c in resp.citations)
 
+    # Also verify local directory search_stocks ranking works offline
+    mc = LiveAShareMarketClient(settings)
+    mc._populate_directory(
+        [
+            {"stock_code": "601318", "company_name": "中国平安", "org_id": "gssh0601318", "exchange": "SSE", "cninfo_column": "sse"},
+            {"stock_code": "000001", "company_name": "平安银行", "org_id": "gssz0000001", "exchange": "SZSE", "cninfo_column": "szse"},
+        ]
+    )
+    mc._dir_loaded_at = 9999999999.0
+    hits = mc.search_stocks("平安", allow_network=False)
+    assert len(hits) == 2
+    assert hits[0]["stock_code"] == "000001"  # prefix match ranks ahead of substring match
+    assert mc.search_stocks("601318", allow_network=False)[0]["company_name"] == "中国平安"
+
 

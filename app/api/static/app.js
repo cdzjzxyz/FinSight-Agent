@@ -5,6 +5,7 @@ const state = {
   mode: "dual_engine",
   companies: [],
   metrics: [],
+  quotes: {},
   pdfs: [],
   currentPdf: null,
   currentPdfPage: 1,
@@ -14,6 +15,13 @@ const state = {
   sortAsc: false,
   lastRun: { traces: [], sql: null, citations: [] },
 };
+
+let _trendChart = null;
+let _barChart = null;
+let _chartResizeObserver = null;
+let _chartResizeRaf = null;
+let _searchDebounceTimer = null;
+let _searchItems = [];
 
 const COMP_COLORS = {
   "贵州茅台": "#f87171",
@@ -56,7 +64,10 @@ function switchView(view) {
   document.querySelectorAll(".nav-btn").forEach(b => b.classList.toggle("active", b.dataset.view === view));
   document.getElementById("topPageTitle").textContent = VIEW_TITLES[view] || "FinSight";
 
-  if (view === "analytics" && !state.metrics.length) loadAnalyticsData();
+  if (view === "analytics") {
+    if (!state.metrics.length) loadAnalyticsData();
+    else requestAnimationFrame(() => { _trendChart && _trendChart.resize(); _barChart && _barChart.resize(); });
+  }
   if (view === "pdflab" && !state.pdfs.length) loadPdfList();
   if (view === "evallab" && !state.evalSummary) loadEvalData();
 }
@@ -75,9 +86,12 @@ function toggleStatusPopover(evt) {
   document.getElementById("statusPopover").classList.toggle("open");
 }
 
-document.addEventListener("click", () => {
+document.addEventListener("click", (evt) => {
   const pop = document.getElementById("statusPopover");
   if (pop) pop.classList.remove("open");
+  const drop = document.getElementById("stockSearchDrop");
+  const box = evt.target && evt.target.closest ? evt.target.closest(".topbar-search") : null;
+  if (drop && !box) drop.classList.remove("open");
 });
 
 function closeOverlays() {
@@ -86,8 +100,162 @@ function closeOverlays() {
   document.getElementById("inspectorDrawer").classList.remove("open");
   document.getElementById("memoryDrawer").classList.remove("open");
   document.getElementById("llmModal").classList.remove("open");
+  const stockDrawer = document.getElementById("stockDrawer");
+  if (stockDrawer) stockDrawer.classList.remove("open");
   const ingestModal = document.getElementById("ingestModal");
   if (ingestModal) ingestModal.classList.remove("open");
+}
+
+// ==================== GLOBAL 6,000+ A-SHARE SEARCH & LIVE SNAPSHOT DRAWER ====================
+
+function onStockSearchInput(raw) {
+  const q = String(raw || "").trim();
+  const drop = document.getElementById("stockSearchDrop");
+  if (!drop) return;
+  if (!q) {
+    _searchItems = [];
+    drop.classList.remove("open");
+    drop.innerHTML = "";
+    return;
+  }
+  if (_searchDebounceTimer) clearTimeout(_searchDebounceTimer);
+  _searchDebounceTimer = setTimeout(async () => {
+    try {
+      const r = await fetch(`/api/market/search?q=${encodeURIComponent(q)}&limit=8`);
+      const d = await r.json();
+      _searchItems = d.items || [];
+      if (!_searchItems.length) {
+        drop.innerHTML = `<div class="search-empty">未找到匹配的 A 股标的</div>`;
+      } else {
+        const localSet = new Set((state.companies || []).map(c => c.stock_code));
+        drop.innerHTML = _searchItems.map(item => `
+          <button type="button" class="search-item" onclick="selectSearchStock('${escHtml(item.stock_code)}','${escHtml(item.company_name)}')">
+            <span class="search-item-main">
+              <code class="mono">${escHtml(item.stock_code)}</code>
+              <strong>${escHtml(item.company_name)}</strong>
+            </span>
+            <span class="search-item-meta">${localSet.has(item.stock_code) ? "已入库 · " : ""}${escHtml(item.exchange || "A股")}</span>
+          </button>`).join("");
+      }
+      drop.classList.add("open");
+    } catch (_) {}
+  }, 150);
+}
+
+function onStockSearchKeydown(evt) {
+  if (evt.key === "Enter" && _searchItems.length) {
+    evt.preventDefault();
+    const first = _searchItems[0];
+    selectSearchStock(first.stock_code, first.company_name);
+  } else if (evt.key === "Escape") {
+    const drop = document.getElementById("stockSearchDrop");
+    if (drop) drop.classList.remove("open");
+  }
+}
+
+function selectSearchStock(code, name) {
+  const drop = document.getElementById("stockSearchDrop");
+  if (drop) drop.classList.remove("open");
+  const inp = document.getElementById("globalStockSearch");
+  if (inp) inp.value = "";
+  openStockDrawer(code, name);
+}
+
+async function openStockDrawer(code, name = "") {
+  closeOverlays();
+  document.getElementById("backdrop").classList.add("open");
+  document.getElementById("stockDrawer").classList.add("open");
+  document.getElementById("stockDrawerTitle").textContent = name ? `${name} (${code})` : `个股快照 (${code})`;
+  document.getElementById("stockDrawerSub").textContent = "正在拉取实时行情、近四年审计财报与巨潮最新公告…";
+  const body = document.getElementById("stockDrawerBody");
+  body.innerHTML = `<div style="font-size:12.5px;color:var(--text-muted);padding:12px 0;">实时数据拉取中…</div>`;
+
+  try {
+    const r = await fetch(`/api/market/snapshot/${encodeURIComponent(code)}`);
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const snap = await r.json();
+    const compName = snap.company_name || name || code;
+    const q = snap.quote || {};
+    const fins = snap.financials || [];
+    const ana = snap.analytics || {};
+    const anns = snap.announcements || [];
+    const isLocal = (state.companies || []).some(c => c.stock_code === code);
+
+    document.getElementById("stockDrawerTitle").textContent = `${compName} (${code})`;
+    document.getElementById("stockDrawerSub").textContent = `${snap.exchange || "A股"} · 行情更新 ${q.updated_at || snap.fetched_at || "实时"}`;
+
+    const chgPct = q.change_pct;
+    const chgCls = chgPct > 0 ? "cn-up" : (chgPct < 0 ? "cn-down" : "");
+    const chgSign = chgPct > 0 ? "+" : "";
+
+    const quoteHero = `
+      <div class="stock-quote-hero">
+        <div class="sq-price-row">
+          <span class="sq-price tabular">${q.price ?? "—"}</span>
+          <span class="sq-chg tabular ${chgCls}">${chgPct !== null && chgPct !== undefined ? `${chgSign}${chgPct}%` : "—"} ${q.change !== null && q.change !== undefined ? `(${chgSign}${q.change})` : ""}</span>
+        </div>
+        <div class="sq-metrics-grid">
+          <div class="sq-metric"><span>总市值</span><strong class="tabular">${q.total_mkt_cap_yi ? `${q.total_mkt_cap_yi} 亿` : "—"}</strong></div>
+          <div class="sq-metric"><span>PE (TTM)</span><strong class="tabular">${q.pe_ttm ?? "—"}</strong></div>
+          <div class="sq-metric"><span>市净率 PB</span><strong class="tabular">${q.pb ?? "—"}</strong></div>
+          <div class="sq-metric"><span>换手率</span><strong class="tabular">${q.turnover_pct !== null && q.turnover_pct !== undefined ? `${q.turnover_pct}%` : "—"}</strong></div>
+        </div>
+        <div class="sq-actions">
+          <button type="button" class="btn-white" style="flex:1;" onclick="launchStockResearch('${escHtml(code)}','${escHtml(compName)}')">AI 生成深度研报</button>
+          <button type="button" class="ghost-btn" style="height:36px;padding:0 12px;" onclick="quickIngestStock('${escHtml(code)}')">${isLocal ? "更新最新财年" : "+ 纳入本地年报库"}</button>
+        </div>
+      </div>`;
+
+    let finSection = "";
+    if (fins.length) {
+      const trs = [...fins].reverse().map(f => `
+        <tr>
+          <td class="mono">${f.fiscal_year}</td>
+          <td class="num-col">${f.revenue_yi ?? "—"}</td>
+          <td class="num-col ${f.revenue_yoy_pct > 0 ? "val-up" : (f.revenue_yoy_pct < 0 ? "val-down" : "")}">${f.revenue_yoy_pct !== null && f.revenue_yoy_pct !== undefined ? `${f.revenue_yoy_pct}%` : "—"}</td>
+          <td class="num-col">${f.net_profit_yi ?? "—"}</td>
+          <td class="num-col">${f.gross_margin_pct !== null && f.gross_margin_pct !== undefined ? `${f.gross_margin_pct}%` : "—"}</td>
+          <td class="num-col">${f.roe_pct !== null && f.roe_pct !== undefined ? `${f.roe_pct}%` : "—"}</td>
+        </tr>`).join("");
+      const cagrNote = ana.revenue_cagr_pct !== undefined
+        ? `<div class="sq-cagr">${ana.year_span} 营收复合增速 <strong>${ana.revenue_cagr_pct >= 0 ? "+" : ""}${ana.revenue_cagr_pct}%</strong> · 最新净现比 <strong>${ana.latest_cash_to_profit ?? "—"}</strong></div>`
+        : "";
+      finSection = `
+        <div class="sq-section">
+          <div class="sq-sec-title">近四年审计核心财务（亿元）</div>
+          ${cagrNote}
+          <div class="table-wrap" style="margin:6px 0 0;">
+            <table class="fin-table">
+              <thead><tr><th>财年</th><th class="num-col">营收</th><th class="num-col">同比</th><th class="num-col">归母净利</th><th class="num-col">毛利率</th><th class="num-col">ROE</th></tr></thead>
+              <tbody>${trs}</tbody>
+            </table>
+          </div>
+        </div>`;
+    }
+
+    let annSection = "";
+    if (anns.length) {
+      const items = anns.map(a => `
+        <a class="sq-ann-row" href="${escHtml(a.pdf_url || "#")}" target="_blank" rel="noopener noreferrer">
+          <span class="sq-ann-date mono">${escHtml(a.publish_date || "")}</span>
+          <span class="sq-ann-title">${escHtml(a.title || "")}</span>
+        </a>`).join("");
+      annSection = `
+        <div class="sq-section">
+          <div class="sq-sec-title">巨潮最新官方公告</div>
+          <div class="sq-ann-list">${items}</div>
+        </div>`;
+    }
+
+    body.innerHTML = quoteHero + finSection + annSection;
+  } catch (err) {
+    body.innerHTML = `<div style="color:var(--semantic-down);font-size:13px;">实时快照拉取失败：${escHtml(err.message)}</div>`;
+  }
+}
+
+function launchStockResearch(code, name) {
+  closeOverlays();
+  askPreset(`分析 ${code} ${name} 的最新实时行情、估值（PE/PB）、近四年财务业绩与巨潮最新公告，并给出多空视角与风险提示`);
 }
 
 let _ingestPollTimer = null;
@@ -231,20 +399,45 @@ async function loadHeroScope() {
   const row = document.getElementById("heroTickerRow");
   if (!row) return;
   try {
-    const r = await fetch("/api/companies");
-    const d = await r.json();
+    const [compR, quoteR] = await Promise.all([
+      fetch("/api/companies"),
+      fetch("/api/market/quotes").catch(() => null),
+    ]);
+    const d = await compR.json();
     const companies = d.companies || [];
-    const metrics = d.metrics || [];
-    const years = [...new Set(metrics.map(m => Number(m.fiscal_year)).filter(Boolean))].sort((a, b) => a - b);
-    const minYr = years[0] || 2022;
-    const maxYr = years[years.length - 1] || new Date().getFullYear() - 1;
+    state.companies = companies;
+    if (quoteR && quoteR.ok) {
+      const qd = await quoteR.json();
+      state.quotes = qd.quotes || {};
+    }
 
-    const pills = companies.map(c => {
-      const q = `${c.company_name} ${minYr} 年到 ${maxYr} 年的营业总收入、归母净利润和销售毛利率趋势如何？`;
-      return `<button class="ticker-pill" onclick="askPreset(${JSON.stringify(q).replace(/"/g, "&quot;")})"><code>${escHtml(c.stock_code)}</code> ${escHtml(c.company_name)}</button>`;
+    const cards = companies.map(c => {
+      const q = state.quotes[c.stock_code] || {};
+      const chg = q.change_pct;
+      const cls = chg > 0 ? "cn-up" : (chg < 0 ? "cn-down" : "");
+      const chgText = chg !== null && chg !== undefined ? `${chg > 0 ? "+" : ""}${chg}%` : "实时";
+      const priceText = q.price !== null && q.price !== undefined ? q.price.toFixed(2) : "—";
+      const capText = q.total_mkt_cap_yi ? `市值 ${Math.round(q.total_mkt_cap_yi)}亿` : (c.exchange || "A股");
+      const peText = q.pe_ttm ? `PE ${q.pe_ttm}` : (q.pb ? `PB ${q.pb}` : "");
+      return `
+        <button type="button" class="watch-card" onclick="openStockDrawer('${escHtml(c.stock_code)}','${escHtml(c.company_name)}')" title="点击查看 ${escHtml(c.company_name)} 实时快照与最新公告">
+          <div class="wc-top">
+            <span class="wc-name">${escHtml(c.company_name)}</span>
+            <code class="wc-code mono">${escHtml(c.stock_code)}</code>
+          </div>
+          <div class="wc-mid">
+            <span class="wc-price tabular">${priceText}</span>
+            <span class="wc-chg tabular ${cls}">${chgText}</span>
+          </div>
+          <div class="wc-bot mono">${capText}${peText ? ` · ${peText}` : ""}</div>
+        </button>`;
     });
-    pills.push(`<button class="ticker-pill ticker-add" onclick="openIngestModal()" title="新增任意 A 股公司或补充新财年报告">+ 新增公司 / 更新年份</button>`);
-    row.innerHTML = pills.join("");
+    cards.push(`
+      <button type="button" class="watch-card watch-add" onclick="openIngestModal()" title="新增任意 A 股公司或补充新财年报告">
+        <span class="wc-add-plus">+</span>
+        <span class="wc-add-txt">新增标的 / 补财年</span>
+      </button>`);
+    row.innerHTML = cards.join("");
   } catch (_) {}
 }
 
@@ -821,10 +1014,17 @@ async function openPdfDrawer(company, year, page) {
 // ==================== VIEW 2: ANALYTICS ====================
 
 async function loadAnalyticsData() {
-  const r = await fetch("/api/companies");
-  const d = await r.json();
+  const [compR, quoteR] = await Promise.all([
+    fetch("/api/companies"),
+    fetch("/api/market/quotes").catch(() => null),
+  ]);
+  const d = await compR.json();
   state.companies = d.companies || [];
   state.metrics = d.metrics || [];
+  if (quoteR && quoteR.ok) {
+    const qd = await quoteR.json();
+    state.quotes = qd.quotes || {};
+  }
 
   const sel = document.getElementById("tblCompFilter");
   sel.innerHTML = `<option value="">全部 ${state.companies.length} 家公司</option>` +
@@ -883,6 +1083,22 @@ function renderAnalyticsKpis() {
     </div>`;
 }
 
+function _ensureAnalyticsResizeObserver() {
+  if (_chartResizeObserver || typeof ResizeObserver === "undefined") return;
+  _chartResizeObserver = new ResizeObserver(() => {
+    if (_chartResizeRaf !== null) cancelAnimationFrame(_chartResizeRaf);
+    _chartResizeRaf = requestAnimationFrame(() => {
+      _chartResizeRaf = null;
+      _trendChart && _trendChart.resize();
+      _barChart && _barChart.resize();
+    });
+  });
+  const tEl = document.getElementById("trendChartBox");
+  const bEl = document.getElementById("barChartBox");
+  if (tEl) _chartResizeObserver.observe(tEl);
+  if (bEl) _chartResizeObserver.observe(bEl);
+}
+
 function renderAnalyticsCharts() {
   const metricKey = document.getElementById("trendMetricSel").value;
   const years = [...new Set(state.metrics.map(m => Number(m.fiscal_year)).filter(Boolean))].sort((a, b) => a - b);
@@ -893,62 +1109,115 @@ function renderAnalyticsCharts() {
     `<span class="legend-item"><span class="legend-dot" style="background:${getCompanyColor(name, idx)}"></span>${escHtml(name)}</span>`
   ).join("");
 
-  const W = 560, H = 248, padL = 52, padR = 24, padT = 16, padB = 32;
-  const vals = state.metrics.map(m => Number(m[metricKey] || 0));
-  const maxVal = Math.max(...vals, 1) * 1.12;
-  const minVal = Math.min(...vals, 0);
-  const span = Math.max(maxVal - minVal, 1);
+  const trendEl = document.getElementById("trendChartBox");
+  const barEl = document.getElementById("barChartBox");
+  if (typeof echarts !== "undefined" && trendEl && barEl) {
+    if (!_trendChart) _trendChart = echarts.init(trendEl, null, { renderer: "canvas" });
+    if (!_barChart) _barChart = echarts.init(barEl, null, { renderer: "canvas" });
+    _ensureAnalyticsResizeObserver();
 
-  const xPos = idx => years.length === 1 ? (padL + W - padR) / 2 : padL + (idx / (years.length - 1)) * (W - padL - padR);
-  const yPos = v => padT + (1 - (v - minVal) / span) * (H - padT - padB);
+    const series = comps.map((comp, cIdx) => {
+      const color = getCompanyColor(comp, cIdx);
+      return {
+        name: comp,
+        type: "line",
+        smooth: 0.25,
+        symbol: "circle",
+        symbolSize: 6,
+        lineStyle: { width: 2.2, color },
+        itemStyle: { color, borderColor: "#111114", borderWidth: 1.5 },
+        data: years.map(yr => {
+          const rec = state.metrics.find(m => m.company_name === comp && Number(m.fiscal_year) === yr);
+          return rec && rec[metricKey] !== null && rec[metricKey] !== undefined ? Number(rec[metricKey]) : null;
+        }),
+      };
+    });
 
-  let grid = "";
-  for (let k = 0; k <= 4; k++) {
-    const val = minVal + (span * k) / 4;
-    const y = yPos(val);
-    grid += `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="rgba(255,255,255,0.06)"/>`;
-    grid += `<text x="${padL - 8}" y="${y + 4}" text-anchor="end" font-size="10.5" fill="#71717a" font-family="JetBrains Mono, monospace">${val.toFixed(0)}</text>`;
+    _trendChart.setOption({
+      backgroundColor: "transparent",
+      tooltip: {
+        trigger: "axis",
+        backgroundColor: "#141418",
+        borderColor: "rgba(255,255,255,0.14)",
+        textStyle: { color: "#fafafa", fontSize: 12 },
+        axisPointer: { type: "line", lineStyle: { color: "rgba(255,255,255,0.22)", type: "dashed" } },
+      },
+      grid: { left: 48, right: 18, top: 18, bottom: 28, containLabel: false },
+      xAxis: {
+        type: "category",
+        data: years.map(String),
+        axisLine: { lineStyle: { color: "rgba(255,255,255,0.1)" } },
+        axisLabel: { color: "#a1a1aa", fontFamily: "JetBrains Mono, monospace", fontSize: 11 },
+      },
+      yAxis: {
+        type: "value",
+        splitLine: { lineStyle: { color: "rgba(255,255,255,0.06)" } },
+        axisLabel: { color: "#71717a", fontFamily: "JetBrains Mono, monospace", fontSize: 10.5 },
+      },
+      series,
+    }, true);
+
+    const barYr = Number(document.getElementById("barYearSel").value);
+    const barKey = document.getElementById("barMetricSel").value;
+    let ranked = [];
+    if (barKey.startsWith("live:")) {
+      const qField = barKey.slice(5);
+      ranked = state.companies.map(c => {
+        const q = state.quotes[c.stock_code] || {};
+        return { company_name: c.company_name, val: q[qField] !== null && q[qField] !== undefined ? Number(q[qField]) : 0 };
+      }).sort((a, b) => b.val - a.val);
+    } else {
+      ranked = state.metrics
+        .filter(m => Number(m.fiscal_year) === barYr)
+        .map(m => ({ company_name: m.company_name, val: Number(m[barKey] || 0) }))
+        .sort((a, b) => b.val - a.val);
+    }
+
+    const chartH = Math.max(250, 32 + ranked.length * 36);
+    barEl.style.height = `${chartH}px`;
+    _barChart.resize();
+    _barChart.setOption({
+      backgroundColor: "transparent",
+      tooltip: {
+        trigger: "axis",
+        axisPointer: { type: "shadow" },
+        backgroundColor: "#141418",
+        borderColor: "rgba(255,255,255,0.14)",
+        textStyle: { color: "#fafafa", fontSize: 12 },
+      },
+      grid: { left: 74, right: 54, top: 10, bottom: 16 },
+      xAxis: {
+        type: "value",
+        splitLine: { lineStyle: { color: "rgba(255,255,255,0.05)" } },
+        axisLabel: { color: "#71717a", fontFamily: "JetBrains Mono, monospace", fontSize: 10.5 },
+      },
+      yAxis: {
+        type: "category",
+        inverse: true,
+        data: ranked.map(r => r.company_name),
+        axisLine: { show: false },
+        axisTick: { show: false },
+        axisLabel: { color: "#d4d4d8", fontSize: 12 },
+      },
+      series: [{
+        type: "bar",
+        barWidth: 14,
+        showBackground: true,
+        backgroundStyle: { color: "rgba(255,255,255,0.035)", borderRadius: 4 },
+        label: {
+          show: true,
+          position: "right",
+          color: "#fafafa",
+          fontFamily: "JetBrains Mono, monospace",
+          fontSize: 11.5,
+        },
+        data: ranked.map((r, idx) => ({
+          value: r.val,
+          itemStyle: { color: getCompanyColor(r.company_name, idx), borderRadius: 4, opacity: 0.9 },
+        })),
+      }],
+    }, true);
   }
-  years.forEach((yr, idx) => {
-    grid += `<text x="${xPos(idx)}" y="${H - 8}" text-anchor="middle" font-size="11" fill="#a1a1aa" font-family="JetBrains Mono, monospace">${yr}</text>`;
-  });
-
-  let paths = "";
-  comps.forEach((comp, cIdx) => {
-    const color = getCompanyColor(comp, cIdx);
-    const pts = years.map((yr, idx) => {
-      const rec = state.metrics.find(m => m.company_name === comp && Number(m.fiscal_year) === yr);
-      const v = rec ? Number(rec[metricKey] || 0) : 0;
-      return { x: xPos(idx), y: yPos(v), v, yr };
-    });
-    const d = pts.map((p, idx) => `${idx === 0 ? "M" : "L"}${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ");
-    paths += `<path d="${d}" fill="none" stroke="${color}" stroke-width="2" stroke-linejoin="round"/>`;
-    pts.forEach(p => {
-      paths += `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="3.5" fill="${color}" stroke="#111114" stroke-width="1.5"><title>${comp} ${p.yr}年: ${p.v}</title></circle>`;
-    });
-  });
-  document.getElementById("trendChartBox").innerHTML = `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;">${grid}${paths}</svg>`;
-
-  // Horizontal Ranked Bar Chart (auto-scales height for >6 companies)
-  const barYr = Number(document.getElementById("barYearSel").value);
-  const barKey = document.getElementById("barMetricSel").value;
-  const rows = state.metrics.filter(m => Number(m.fiscal_year) === barYr).sort((a, b) => Number(b[barKey] || 0) - Number(a[barKey] || 0));
-  const bMax = Math.max(...rows.map(r => Number(r[barKey] || 0)), 1);
-  const rowH = 36;
-  const BW = 460, BH = Math.max(248, 28 + rows.length * rowH), bPadL = 74, bPadR = 64;
-
-  let bars = "";
-  rows.forEach((r, idx) => {
-    const val = Number(r[barKey] || 0);
-    const y = 16 + idx * rowH;
-    const w = Math.max(4, (val / bMax) * (BW - bPadL - bPadR));
-    const color = getCompanyColor(r.company_name, idx);
-    bars += `<text x="${bPadL - 10}" y="${y + 14}" text-anchor="end" font-size="12" fill="#d4d4d8">${escHtml(r.company_name)}</text>`;
-    bars += `<rect x="${bPadL}" y="${y + 3}" width="${BW - bPadL - bPadR}" height="14" rx="4" fill="rgba(255,255,255,0.04)"/>`;
-    bars += `<rect x="${bPadL}" y="${y + 3}" width="${w.toFixed(1)}" height="14" rx="4" fill="${color}" opacity="0.88"/>`;
-    bars += `<text x="${(bPadL + w + 8).toFixed(1)}" y="${y + 14}" font-size="11.5" font-family="JetBrains Mono, monospace" fill="#fafafa">${val}</text>`;
-  });
-  document.getElementById("barChartBox").innerHTML = `<svg viewBox="0 0 ${BW} ${BH}" style="width:100%;height:auto;">${bars}</svg>`;
 }
 
 function sortFinTable(key) {
@@ -969,6 +1238,8 @@ function renderFinancialTable() {
   const cols = [
     ["company_name", "公司", false],
     ["fiscal_year", "财年", true],
+    ["live_price", "最新价", true],
+    ["live_pe", "PE(TTM)", true],
     ["revenue_yi", "营收(亿)", true],
     ["revenue_yoy_pct", "营收同比(%)", true],
     ["net_profit_yi", "归母净利(亿)", true],
@@ -976,7 +1247,6 @@ function renderFinancialTable() {
     ["gross_margin_pct", "毛利率(%)", true],
     ["roe_pct", "ROE(%)", true],
     ["rd_expense_yi", "研发费用(亿)", true],
-    ["rd_ratio_pct", "研发率(%)", true],
     ["operating_cashflow_yi", "现金流(亿)", true],
     ["debt_ratio_pct", "负债率(%)", true],
   ];
@@ -984,13 +1254,27 @@ function renderFinancialTable() {
   const th = cols.map(([k, lbl, isNum]) =>
     `<th class="${isNum ? "num-col" : ""}" style="cursor:pointer" onclick="sortFinTable('${k}')">${lbl}${state.sortKey === k ? (state.sortAsc ? " ↑" : " ↓") : ""}</th>`
   ).join("");
-  const trs = rows.map(r => `<tr>${cols.map(([k, _, isNum]) => {
-    const v = r[k];
-    const cls = [];
-    if (isNum) cls.push("num-col");
-    if (k.includes("yoy") && v !== null) cls.push(v > 0 ? "val-up" : (v < 0 ? "val-down" : ""));
-    return `<td class="${cls.join(" ")}">${v === null || v === undefined ? "—" : v}</td>`;
-  }).join("")}</tr>`).join("");
+  const trs = rows.map(r => {
+    const q = state.quotes[r.stock_code] || {};
+    return `<tr>${cols.map(([k, _, isNum]) => {
+      if (k === "company_name") {
+        return `<td><button type="button" class="tbl-stock-link" onclick="openStockDrawer('${escHtml(r.stock_code)}','${escHtml(r.company_name)}')">${escHtml(r.company_name)}</button></td>`;
+      }
+      if (k === "live_price") {
+        const chg = q.change_pct;
+        const cls = chg > 0 ? "num-col cn-up" : (chg < 0 ? "num-col cn-down" : "num-col");
+        return `<td class="${cls}">${q.price !== undefined && q.price !== null ? q.price.toFixed(2) : "—"}</td>`;
+      }
+      if (k === "live_pe") {
+        return `<td class="num-col">${q.pe_ttm ?? "—"}</td>`;
+      }
+      const v = r[k];
+      const cls = [];
+      if (isNum) cls.push("num-col");
+      if (k.includes("yoy") && v !== null) cls.push(v > 0 ? "val-up" : (v < 0 ? "val-down" : ""));
+      return `<td class="${cls.join(" ")}">${v === null || v === undefined ? "—" : v}</td>`;
+    }).join("")}</tr>`;
+  }).join("");
 
   document.getElementById("financialTableWrap").innerHTML = `<table class="fin-table"><thead><tr>${th}</tr></thead><tbody>${trs}</tbody></table>`;
 }
